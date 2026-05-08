@@ -86,7 +86,7 @@ static void copy_tiles_from_bank2(const uint8_t *source, uint8_t loaded, uint8_t
     uint16_t source_offset;
     total = (uint8_t)(chunk << 4);
     source_offset = (uint16_t)loaded << 4;
-    SWITCH_ROM(2u);
+    SWITCH_ROM(3u);
     for (i = 0u; i < total; i++) tile_load_buffer[i] = source[source_offset + i];
     SWITCH_ROM(1u);
 }
@@ -470,7 +470,7 @@ static void update_music(void) {
         tick = 0u;
         if (track == 0u || track > 11u) return;
         index = (uint8_t)(step & 7u);
-        SWITCH_ROM(2u);
+        SWITCH_ROM(3u);
         note = music_notes[(uint8_t)(track - 1u)][index];
         SWITCH_ROM(1u);
         if (note != 0u) {

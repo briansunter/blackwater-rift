@@ -22,12 +22,9 @@
 #define BW_BOSS_WARNING_FRAMES 90u
 #define BW_STAGE_SCROLL_START 1536u
 #define BW_CHAIN_TIME 90u
-#define BW_PLAYER_BASE_SPEED (BW_FIX(1) + (BW_FIX(1) / 2))
-#define BW_PLAYER_SPEED_STEP (BW_FIX(1) / 2)
-#define BW_PLAYER_ACCEL (BW_FIX(1) / 4)
-#define BW_PLAYER_DECEL (BW_FIX(1) / 2)
-#define BW_PLAYER_FORWARD_SPEED BW_FIX(1)
-#define BW_PLAYER_FORWARD_ACCEL (BW_FIX(1) / 2)
+#define BW_PLAYER_BASE_SPEED BW_FIX(2)
+#define BW_PLAYER_SPEED_STEP ((BW_FIX(1) * 3) / 4)
+#define BW_PLAYER_ACCEL BW_FIX(1)
 #define BW_FLAG_PIERCING 0x01u
 #define BW_FLAG_HEAVY 0x02u
 #define BW_FLAG_LASER 0x04u
@@ -917,7 +914,6 @@ static void update_player(uint8_t mask) {
     int16_t speed;
     int16_t target_x;
     int16_t target_y;
-    int16_t step_y;
     int32_t old_x;
     int32_t old_y;
     uint8_t fbit;
@@ -938,12 +934,11 @@ static void update_player(uint8_t mask) {
     target_y = 0;
     if ((mask & 0x04u) && !(mask & 0x08u)) target_x = (int16_t)-speed;
     if ((mask & 0x08u) && !(mask & 0x04u)) target_x = speed;
-    if ((mask & 0x01u) && !(mask & 0x02u)) target_y = (int16_t)-BW_PLAYER_FORWARD_SPEED;
+    if ((mask & 0x01u) && !(mask & 0x02u)) target_y = (int16_t)-speed;
     if ((mask & 0x02u) && !(mask & 0x01u)) target_y = speed;
 
-    v->x = approach_i16(v->x, target_x, target_x ? BW_PLAYER_ACCEL : BW_PLAYER_DECEL);
-    step_y = target_y ? ((target_y < 0) ? BW_PLAYER_FORWARD_ACCEL : BW_PLAYER_ACCEL) : BW_PLAYER_DECEL;
-    v->y = approach_i16(v->y, target_y, step_y);
+    v->x = approach_i16(v->x, target_x, BW_PLAYER_ACCEL);
+    v->y = approach_i16(v->y, target_y, BW_PLAYER_ACCEL);
     old_x = p->x;
     p->x += v->x;
     p->x = clamp_fix_i32(p->x, BW_PLAYER_MIN_X, BW_PLAYER_MAX_X);

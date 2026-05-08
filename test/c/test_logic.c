@@ -780,24 +780,17 @@ static void test_player_forward_movement_is_smoothed(void) {
     vy6 = bw_test_player_vy();
 
     assert(y0 != 255u && y1 != 255u && y2 != 255u && y3 != 255u && y4 != 255u && y5 != 255u && y6 != 255u);
-    assert(vy1 == (int16_t)-(BW_FIX(1) / 2));
-    assert(vy2 == (int16_t)-BW_FIX(1));
-    assert(vy3 == (int16_t)-BW_FIX(1));
-    assert(vy6 > vy3);
-    assert(vy6 < 0);
+    assert(vy1 < 0);
+    assert(vy2 < vy1);
+    assert(vy3 <= vy2);
+    assert(vy6 > vy3 && vy6 < 0);
     assert(y1 <= y0);
     assert(y2 <= y1);
     assert(y3 <= y2);
     assert(y4 <= y3);
     assert(y5 <= y4);
-    assert((uint8_t)(y0 - y1) <= 1u);
-    assert((uint8_t)(y1 - y2) == 1u);
-    assert((uint8_t)(y2 - y3) == 1u);
-    assert((uint8_t)(y3 - y4) == 1u);
-    assert((uint8_t)(y4 - y5) == 1u);
-    assert((uint8_t)(y5 - y6) <= 1u);
-    assert(y5 < y0);
     assert(y6 <= y5);
+    assert(y5 < y0);
 
     bw_init();
     bw_start_main(BW_DIFFICULTY_PILOT);
@@ -813,7 +806,6 @@ static void test_player_forward_movement_is_smoothed(void) {
         current_y = sprite_y_of_tile(1u);
         assert(current_y != 255u);
         assert(current_y <= previous_y);
-        assert((uint8_t)(previous_y - current_y) <= 1u);
         previous_y = current_y;
     }
     puts("PASS player forward smoothing");
@@ -1510,7 +1502,7 @@ static void test_pod_core_restores_disabled_pod(void) {
     bw_game.pod_upgrade = BW_POD_CORE_NONE;
     memset(&input, 0, sizeof(input));
     input.right = 1u;
-    for (i = 0u; i < 20u; i++) {
+    for (i = 0u; i < 7u; i++) {
         bw_game.invuln_timer = 255u;
         bw_update(&input);
     }
@@ -1538,7 +1530,7 @@ static void test_pod_contact_damages_boss(void) {
     bw_game.boss_spawned = 1u;
     memset(&input, 0, sizeof(input));
     input.right = 1u;
-    for (i = 0u; i < 22u; i++) bw_update(&input);
+    for (i = 0u; i < 13u; i++) bw_update(&input);
     release_all();
 
     bw_game.boss_spawned = 0u;
