@@ -1,0 +1,520 @@
+#include <gb/gb.h>
+#include <gb/hardware.h>
+#include <stdint.h>
+#include "assets.h"
+#include "game-logic.h"
+
+#define BG_TILE_COUNT 14u
+#define FONT_BASE 32u
+#define FONT_COUNT 43u
+#define SPRITE_BASE 96u
+#define SPRITE_TILE_COUNT 69u
+#define TILE_LOAD_CHUNK 8u
+#define PLAY_BG_TILES_H (BW_SCREEN_TILES_H + 1u)
+#define PLAY_SPLIT_SCANLINE (BW_HUD_TILES_H * 8u)
+
+static uint8_t bg_map[BW_SCREEN_TILES_W * PLAY_BG_TILES_H];
+static BWSpriteEntry sprite_entries[BW_MAX_RENDER_SPRITES];
+static uint8_t play_bg_stage = 0xffu;
+static uint8_t play_bg_scene = 0xffu;
+static uint8_t play_bg_boss = 0xffu;
+static uint8_t play_bg_terrain = 0xffu;
+static uint8_t play_bg_scroll_tile = 0xffu;
+static uint8_t ui_last_scene = 0xffu;
+static uint8_t ui_last_choice = 0xffu;
+static uint8_t ui_last_option = 0xffu;
+static uint8_t ui_last_stage = 0xffu;
+static uint8_t ui_last_selected_stage = 0xffu;
+static uint8_t ui_last_difficulty = 0xffu;
+static uint8_t ui_last_layout = 0xffu;
+static uint8_t ui_last_lives = 0xffu;
+static uint8_t ui_last_continues = 0xffu;
+static uint8_t ui_last_password_mode = 0xffu;
+static uint8_t ui_last_password_cursor = 0xffu;
+static uint8_t ui_last_password_error = 0xffu;
+static uint32_t ui_last_score = 0xffffffffu;
+static uint8_t tile_load_buffer[TILE_LOAD_CHUNK * 16u];
+
+static const char *const ui_stage_names[BW_STAGE_COUNT] = {
+    "DK",
+    "RF",
+    "CN",
+    "A",
+    "RY",
+    "HT"
+};
+
+static const char *const ui_difficulty_names[3] = {
+    "C",
+    "P",
+    "A"
+};
+
+static void reset_bkg_scroll(void) {
+    move_bkg(0u, 0u);
+    WY_REG = 144u;
+}
+
+static void hud_window_vbl(void) {
+    LYC_REG = PLAY_SPLIT_SCANLINE;
+    SHOW_WIN;
+}
+
+static void hud_window_lcd(void) {
+    HIDE_WIN;
+}
+
+static void install_hud_window(void) {
+    hud_window_vbl();
+    STAT_REG |= STATF_LYC;
+    add_VBL(hud_window_vbl);
+    add_LCD(hud_window_lcd);
+    set_interrupts(VBL_IFLAG | LCD_IFLAG);
+    enable_interrupts();
+}
+
+static uint8_t font_tile_for(char c) {
+    if (c >= 'A' && c <= 'Z') return (uint8_t)(FONT_BASE + (uint8_t)(c - 'A'));
+    if (c >= '0' && c <= '9') return (uint8_t)(FONT_BASE + 26u + (uint8_t)(c - '0'));
+    if (c == '-') return FONT_BASE + 38u;
+    return FONT_BASE + 36u;
+}
+
+static void copy_tiles_from_bank2(const uint8_t *source, uint8_t loaded, uint8_t chunk) {
+    uint8_t i;
+    uint8_t total;
+    uint16_t source_offset;
+    total = (uint8_t)(chunk << 4);
+    source_offset = (uint16_t)loaded << 4;
+    SWITCH_ROM(2u);
+    for (i = 0u; i < total; i++) tile_load_buffer[i] = source[source_offset + i];
+    SWITCH_ROM(1u);
+}
+
+static void load_tile_block(uint8_t dest, uint8_t count, const uint8_t *source, uint8_t sprite_tileset) {
+    uint8_t loaded;
+    uint8_t chunk;
+    loaded = 0u;
+    while (loaded < count) {
+        chunk = (uint8_t)(count - loaded);
+        if (chunk > TILE_LOAD_CHUNK) chunk = TILE_LOAD_CHUNK;
+        copy_tiles_from_bank2(source, loaded, chunk);
+        if (sprite_tileset) set_sprite_data((uint8_t)(dest + loaded), chunk, tile_load_buffer);
+        else set_bkg_data((uint8_t)(dest + loaded), chunk, tile_load_buffer);
+        loaded = (uint8_t)(loaded + chunk);
+    }
+}
+
+static void load_initial_tiles(void) {
+    load_tile_block(0u, BG_TILE_COUNT, bg_tiles, 0u);
+    load_tile_block(FONT_BASE, FONT_COUNT, font_tiles, 0u);
+    load_tile_block(SPRITE_BASE, SPRITE_TILE_COUNT, sprite_tiles, 1u);
+}
+
+static void clear_screen(uint8_t tile) {
+    uint16_t i;
+    reset_bkg_scroll();
+    for (i = 0u; i < (uint16_t)(BW_SCREEN_TILES_W * BW_SCREEN_TILES_H); i++) bg_map[i] = tile;
+    set_bkg_tiles(0, 0, BW_SCREEN_TILES_W, BW_SCREEN_TILES_H, bg_map);
+    play_bg_scene = 0xffu;
+}
+
+static uint8_t text_to_tiles(uint8_t x, const char *text) {
+    uint8_t i;
+    i = 0u;
+    while (text[i] && (uint8_t)(x + i) < BW_SCREEN_TILES_W) {
+        bg_map[i] = font_tile_for(text[i]);
+        i++;
+    }
+    return i;
+}
+
+static void draw_text(uint8_t x, uint8_t y, const char *text) {
+    set_bkg_tiles(x, y, text_to_tiles(x, text), 1u, bg_map);
+}
+
+static void draw_win_text(uint8_t x, uint8_t y, const char *text) {
+    set_win_tiles(x, y, text_to_tiles(x, text), 1u, bg_map);
+}
+
+static void draw_center(uint8_t y, const char *text) {
+    uint8_t len;
+    len = 0u;
+    while (text[len] && len < 20u) len++;
+    draw_text((uint8_t)((20u - len) >> 1), y, text);
+}
+
+static void draw_score_6(uint8_t x, uint8_t y) {
+    char buf[7];
+    bw_format_score_6(buf, bw_game.score);
+    buf[6] = 0;
+    draw_text(x, y, buf);
+}
+
+static const char *menu_label(uint8_t index) {
+    uint8_t practice;
+    uint8_t password_index;
+    uint8_t boss_index;
+    practice = (uint8_t)(bw_game.practice_unlocked || bw_game.highest_stage >= 2u);
+    password_index = practice ? 2u : 1u;
+    boss_index = (uint8_t)(password_index + 1u);
+    if (index == 0u) return "G";
+    if (practice && index == 1u) return "P";
+    if (index == password_index) return "PW";
+    if (bw_game.boss_trial_unlocked && index == boss_index) return "B";
+    return "O";
+}
+
+static void draw_marker(uint8_t y, uint8_t enabled) {
+    draw_text(3u, y, enabled ? ">" : " ");
+}
+
+static void draw_stage_label(uint8_t y, uint8_t stage) {
+    char stage_line[3];
+    stage_line[0] = 'S';
+    stage_line[1] = (char)('1' + stage);
+    stage_line[2] = 0;
+    draw_center(y, stage_line);
+}
+
+static void render_title(void) {
+    uint8_t i;
+    uint8_t choices;
+    clear_screen(BW_TILE_EMPTY);
+    draw_center(2u, "BLACKWATER");
+    draw_center(4u, "RIFT");
+    choices = (uint8_t)(3u + (uint8_t)(bw_game.practice_unlocked || bw_game.highest_stage >= 2u));
+    if (bw_game.boss_trial_unlocked) choices++;
+    for (i = 0u; i < choices; i++) {
+        draw_marker((uint8_t)(8u + i), (uint8_t)(bw_game.title_choice == i));
+        draw_text(5u, (uint8_t)(8u + i), menu_label(i));
+    }
+}
+
+static void render_options(void) {
+    clear_screen(BW_TILE_EMPTY);
+    draw_center(2u, "OPT");
+    draw_marker(6u, (uint8_t)(bw_game.option_choice == 0u));
+    draw_text(5u, 6u, "D");
+    draw_text(5u, 7u, ui_difficulty_names[bw_game.difficulty]);
+    draw_marker(9u, (uint8_t)(bw_game.option_choice == 1u));
+    draw_text(5u, 9u, "B");
+    draw_text(5u, 10u, bw_game.button_layout ? "A" : "B");
+    draw_marker(12u, (uint8_t)(bw_game.option_choice == 2u));
+    draw_text(5u, 12u, bw_game.sound_test_unlocked ? "S" : "L");
+}
+
+static void render_stage_select(void) {
+    clear_screen(BW_TILE_EMPTY);
+    draw_center(3u, "P");
+    draw_stage_label(6u, bw_game.selected_stage);
+    draw_center(8u, ui_stage_names[bw_game.selected_stage]);
+}
+
+static void render_intro(void) {
+    clear_screen(BW_TILE_EMPTY);
+    draw_stage_label(3u, bw_game.stage);
+    draw_center(5u, ui_stage_names[bw_game.stage]);
+    if (bw_game.run_mode == BW_MODE_MAIN_MISSION && bw_game.stage == 0u) {
+        /* Full script: THE SEA ROSE / CITIES SANK / MACHINES WAKE / PILOT THE WISP / BREAK THE RIFT */
+        draw_center(7u, "SEA");
+        draw_center(8u, "SANK");
+        draw_center(9u, "WAKE");
+        draw_center(12u, "WISP");
+        draw_center(13u, "RIFT");
+    } else {
+        /* Full node text: RIFT NODE: / ACTIVE */
+        draw_center(9u, "NODE");
+        draw_center(10u, "ON");
+    }
+}
+
+static void render_play(void) {
+    uint8_t count;
+    uint8_t i;
+    uint8_t boss_state;
+    uint8_t bg_reset;
+    uint8_t scroll_tile;
+    char hud[21];
+    boss_state = (uint8_t)(bw_game.boss_spawned && !bw_game.boss_defeated);
+    WY_REG = 0u;
+    SCY_REG = (uint8_t)bw_game.scroll_y;
+    scroll_tile = (uint8_t)(bw_game.scroll_y >> 3);
+    bg_reset = (uint8_t)(play_bg_stage != bw_game.stage ||
+                         play_bg_scene != bw_game.scene ||
+                         play_bg_boss != boss_state ||
+                         play_bg_terrain != bw_game.terrain_version);
+    if (bg_reset || play_bg_scroll_tile != scroll_tile) {
+        bw_build_scrolled_bg(bg_map);
+        if (bg_reset || (uint8_t)(play_bg_scroll_tile - scroll_tile) > 1u) {
+            for (i = BW_HUD_TILES_H; i < PLAY_BG_TILES_H; i++) {
+                set_bkg_tiles(0u, (uint8_t)((scroll_tile + i) & 31u), BW_SCREEN_TILES_W, 1u, &bg_map[(uint16_t)i * BW_SCREEN_TILES_W]);
+            }
+        } else {
+            set_bkg_tiles(0u, (uint8_t)((scroll_tile + BW_HUD_TILES_H) & 31u), BW_SCREEN_TILES_W, 1u, &bg_map[BW_HUD_TILES_H * BW_SCREEN_TILES_W]);
+        }
+        play_bg_stage = bw_game.stage;
+        play_bg_scene = bw_game.scene;
+        play_bg_boss = boss_state;
+        play_bg_terrain = bw_game.terrain_version;
+        play_bg_scroll_tile = scroll_tile;
+    }
+    bw_format_hud(hud);
+    hud[20] = 0;
+    draw_win_text(0u, 0u, hud);
+    if (bw_game.boss_spawned && !bw_game.boss_defeated) {
+        uint8_t segs = bw_boss_health_segments();
+        char bar[14];
+        bar[0] = 'B'; bar[1] = 'O'; bar[2] = 'S'; bar[3] = 'S'; bar[4] = ' ';
+        for (i = 0u; i < 8u; i++) bar[5u + i] = (i < segs) ? 'X' : '-';
+        bar[13] = 0;
+        draw_text(4u, 17u, bar);
+    }
+    count = bw_collect_sprites(sprite_entries, BW_MAX_RENDER_SPRITES);
+    for (i = 0u; i < count; i++) {
+        set_sprite_tile(i, (uint8_t)(SPRITE_BASE + sprite_entries[i].tile));
+        set_sprite_prop(i, sprite_entries[i].flags);
+        move_sprite(i, (uint8_t)(sprite_entries[i].x + DEVICE_SPRITE_PX_OFFSET_X), (uint8_t)(sprite_entries[i].y + DEVICE_SPRITE_PX_OFFSET_Y));
+    }
+    for (; i < 40u; i++) hide_sprite(i);
+}
+
+static void render_pause(void) {
+    render_play();
+    draw_center(7u, "P");
+}
+
+static void render_stage_clear(void) {
+    clear_screen(BW_TILE_EMPTY);
+    draw_center(5u, "N");
+    draw_score_6(7u, 9u);
+}
+
+static void render_password(void) {
+    char cursor[13];
+    uint8_t i;
+    clear_screen(BW_TILE_EMPTY);
+    draw_center(4u, "PW");
+    draw_center(7u, bw_game.password);
+    if (bw_game.password_mode) {
+        for (i = 0u; i < BW_PASSWORD_LEN; i++) cursor[i] = ' ';
+        cursor[bw_game.password_cursor] = '-';
+        cursor[BW_PASSWORD_LEN] = 0;
+        draw_text(4u, 8u, cursor);
+        if (bw_game.password_error_timer) draw_center(10u, "NO");
+    } else {
+        draw_center(12u, "G");
+    }
+}
+
+static void render_game_over(void) {
+    clear_screen(BW_TILE_EMPTY);
+    draw_center(4u, "END");
+    draw_score_6(7u, 7u);
+    if (bw_game.continues_left) {
+        draw_center(10u, "C");
+        draw_text(6u, 12u, bw_game.title_choice == 0u ? ">Y" : " Y");
+        draw_text(11u, 12u, bw_game.title_choice == 1u ? ">N" : " N");
+    } else {
+        draw_center(11u, "X");
+    }
+}
+
+static void render_ending(void) {
+    clear_screen(BW_TILE_EMPTY);
+    if ((bw_game.medals & 0x3fu) == 0x3fu) {
+        /* Full good ending: BELOW SILENCE / OLD CITY LIGHTS / RIFT SEALED */
+        draw_center(4u, "BELOW");
+        draw_center(6u, "LIGHTS");
+        draw_center(11u, "SEALED");
+    } else {
+        /* Full normal ending: THE SIGNAL FADES / THE SEA IS QUIET / FOR NOW */
+        draw_center(5u, "SIGNAL");
+        draw_center(7u, "QUIET");
+    }
+}
+
+static void render_frame(void) {
+    uint8_t ui_scene;
+    uint8_t ui_dirty;
+
+    ui_scene = (uint8_t)(bw_game.scene != BW_SCENE_PLAY && bw_game.scene != BW_SCENE_PAUSE);
+    ui_dirty = (uint8_t)(
+        bw_game.scene != ui_last_scene ||
+        bw_game.title_choice != ui_last_choice ||
+        bw_game.option_choice != ui_last_option ||
+        bw_game.stage != ui_last_stage ||
+        bw_game.selected_stage != ui_last_selected_stage ||
+        bw_game.difficulty != ui_last_difficulty ||
+        bw_game.button_layout != ui_last_layout ||
+        bw_game.lives != ui_last_lives ||
+        bw_game.continues_left != ui_last_continues ||
+        bw_game.password_mode != ui_last_password_mode ||
+        bw_game.password_cursor != ui_last_password_cursor ||
+        bw_game.password_error_timer != ui_last_password_error ||
+        bw_game.scene == BW_SCENE_PASSWORD ||
+        bw_game.score != ui_last_score);
+
+    if (ui_scene && !ui_dirty) return;
+
+    if (ui_scene) {
+        uint8_t i;
+        for (i = 0u; i < 40u; i++) hide_sprite(i);
+    }
+
+    if (bw_game.scene == BW_SCENE_TITLE) render_title();
+    else if (bw_game.scene == BW_SCENE_OPTIONS) render_options();
+    else if (bw_game.scene == BW_SCENE_STAGE_SELECT) render_stage_select();
+    else if (bw_game.scene == BW_SCENE_STAGE_INTRO) render_intro();
+    else if (bw_game.scene == BW_SCENE_PLAY) render_play();
+    else if (bw_game.scene == BW_SCENE_PAUSE) render_pause();
+    else if (bw_game.scene == BW_SCENE_STAGE_CLEAR) render_stage_clear();
+    else if (bw_game.scene == BW_SCENE_PASSWORD) render_password();
+    else if (bw_game.scene == BW_SCENE_GAME_OVER) render_game_over();
+    else if (bw_game.scene == BW_SCENE_ENDING) render_ending();
+
+    ui_last_scene = bw_game.scene;
+    ui_last_choice = bw_game.title_choice;
+    ui_last_option = bw_game.option_choice;
+    ui_last_stage = bw_game.stage;
+    ui_last_selected_stage = bw_game.selected_stage;
+    ui_last_difficulty = bw_game.difficulty;
+    ui_last_layout = bw_game.button_layout;
+    ui_last_lives = bw_game.lives;
+    ui_last_continues = bw_game.continues_left;
+    ui_last_password_mode = bw_game.password_mode;
+    ui_last_password_cursor = bw_game.password_cursor;
+    ui_last_password_error = bw_game.password_error_timer;
+    ui_last_score = bw_game.score;
+}
+
+static void init_sound(void) {
+    uint8_t i;
+    rAUDENA = AUDENA_ON;
+    rAUDVOL = (uint8_t)(AUDVOL_VOL_LEFT(5) | AUDVOL_VOL_RIGHT(5));
+    rAUDTERM = (uint8_t)(AUDTERM_1_LEFT | AUDTERM_2_LEFT | AUDTERM_3_LEFT | AUDTERM_4_LEFT |
+                         AUDTERM_1_RIGHT | AUDTERM_2_RIGHT | AUDTERM_3_RIGHT | AUDTERM_4_RIGHT);
+    rAUD1SWEEP = 0;
+    rAUD1ENV = 0;
+    rAUD2ENV = 0;
+    rAUD3ENA = 0;
+    for (i = 0u; i < 16u; i++) AUD3WAVE[i] = (uint8_t)(0x80u + i);
+    rAUD3ENA = 0x80u;
+    rAUD3LEVEL = 0;
+    rAUD4ENV = 0;
+}
+
+static void play_square(uint16_t note, uint8_t volume, uint8_t duty) {
+    rAUD1SWEEP = 0;
+    rAUD1LEN = (uint8_t)(duty | AUDLEN_LENGTH(22));
+    rAUD1ENV = (uint8_t)(AUDENV_VOL(volume) | AUDENV_DOWN | AUDENV_LENGTH(2));
+    rAUD1LOW = (uint8_t)note;
+    rAUD1HIGH = (uint8_t)(((note >> 8) & 0x07u) | AUDHIGH_RESTART | AUDHIGH_LENGTH_ON);
+}
+
+static void play_noise(uint8_t poly, uint8_t volume) {
+    rAUD4LEN = 18u;
+    rAUD4ENV = (uint8_t)(AUDENV_VOL(volume) | AUDENV_DOWN | AUDENV_LENGTH(2));
+    rAUD4POLY = poly;
+    rAUD4GO = (uint8_t)(AUDHIGH_RESTART | AUDHIGH_LENGTH_ON);
+}
+
+static void play_sfx(uint8_t sfx) {
+    switch (sfx) {
+        case BW_SFX_PLAYER_SHOT: play_square(1812u, 3u, AUDLEN_DUTY_25); break;
+        case BW_SFX_CHARGE_START: play_square(1881u, 2u, AUDLEN_DUTY_12_5); break;
+        case BW_SFX_CHARGE_FULL: play_square(1923u, 5u, AUDLEN_DUTY_50); break;
+        case BW_SFX_POD_LAUNCH: play_square(1547u, 4u, AUDLEN_DUTY_75); break;
+        case BW_SFX_POD_RECALL: play_square(1673u, 4u, AUDLEN_DUTY_12_5); break;
+        case BW_SFX_PICKUP: play_square(1881u, 5u, AUDLEN_DUTY_25); break;
+        case BW_SFX_WARNING: play_square(1452u, 5u, AUDLEN_DUTY_50); break;
+        case BW_SFX_PLAYER_DEATH: play_noise(0x76u, 9u); break;
+        case BW_SFX_ENEMY_DESTROYED: play_noise(0x65u, 6u); break;
+        case BW_SFX_BOSS_DAMAGE: play_noise(0x54u, 7u); break;
+        case BW_SFX_ENEMY_HIT: play_noise(0x22u, 4u); break;
+    }
+}
+
+static uint8_t current_music_track(void) {
+    if (bw_game.scene == BW_SCENE_TITLE || bw_game.scene == BW_SCENE_OPTIONS ||
+        bw_game.scene == BW_SCENE_PASSWORD || bw_game.scene == BW_SCENE_STAGE_SELECT) return 1u;
+    if (bw_game.scene == BW_SCENE_GAME_OVER) return 11u;
+    if (bw_game.scene == BW_SCENE_ENDING) return 10u;
+    if (bw_game.boss_spawned) {
+        if (bw_game.stage == BW_BOSS_BLACKWATER_CORE && bw_game.boss_phase == 2u) return 9u;
+        return 8u;
+    }
+    return (uint8_t)(2u + bw_game.stage);
+}
+
+static void update_music(void) {
+    static uint8_t last_track = 0u;
+    static uint8_t step = 0u;
+    static uint8_t tick = 0u;
+    uint8_t track;
+    uint8_t index;
+    uint8_t delay;
+    uint16_t note;
+    track = current_music_track();
+    if (track != last_track) {
+        last_track = track;
+        step = 0u;
+        tick = 0u;
+    }
+    tick++;
+    delay = 42u;
+    if (track == 8u) delay = 30u;
+    if (track == 9u) delay = 24u;
+    if (track == 1u) delay = 54u;
+    if (tick >= delay) {
+        tick = 0u;
+        if (track == 0u || track > 11u) return;
+        index = (uint8_t)(step & 7u);
+        SWITCH_ROM(2u);
+        note = music_notes[(uint8_t)(track - 1u)][index];
+        SWITCH_ROM(1u);
+        if (note != 0u) {
+            rAUD2LEN = (uint8_t)(AUDLEN_DUTY_50 | AUDLEN_LENGTH(0));
+            rAUD2ENV = (uint8_t)AUDENV_VOL(track == 1u ? 1u : (track >= 8u ? 3u : 2u));
+            rAUD2LOW = (uint8_t)note;
+            rAUD2HIGH = (uint8_t)(((note >> 8) & 0x07u) | AUDHIGH_RESTART | AUDHIGH_LENGTH_OFF);
+        }
+        step++;
+    }
+}
+
+static void read_input(BWInput *input) {
+    uint8_t joy;
+    joy = joypad();
+    input->up = (uint8_t)((joy & J_UP) != 0u);
+    input->down = (uint8_t)((joy & J_DOWN) != 0u);
+    input->left = (uint8_t)((joy & J_LEFT) != 0u);
+    input->right = (uint8_t)((joy & J_RIGHT) != 0u);
+    input->a = (uint8_t)((joy & J_A) != 0u);
+    input->b = (uint8_t)((joy & J_B) != 0u);
+    input->start = (uint8_t)((joy & J_START) != 0u);
+    input->select = (uint8_t)((joy & J_SELECT) != 0u);
+}
+
+void main(void) {
+    BWInput input;
+    DISPLAY_OFF;
+    load_initial_tiles();
+    SPRITES_8x8;
+    SHOW_BKG;
+    SHOW_SPRITES;
+    WX_REG = 7u;
+    init_sound();
+    bw_init();
+    install_hud_window();
+    render_frame();
+    DISPLAY_ON;
+    while (1) {
+        read_input(&input);
+        bw_update(&input);
+        vsync();
+        render_frame();
+        play_sfx(bw_consume_sfx());
+        update_music();
+    }
+}

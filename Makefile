@@ -1,0 +1,35 @@
+GBDK_HOME ?= ../pogo2/.tools/gbdk
+LCC := $(GBDK_HOME)/bin/lcc
+
+PROJECT := blackwater-rift
+ROM := dist/$(PROJECT).gb
+WEB_ROM := public/roms/$(PROJECT).gb
+SRC := src-rom/main.c src-rom/game-logic.c src-rom/password.c src-rom/assets.c
+
+LCCFLAGS := -Wf--opt-code-size -Wm-ynBLACKWATER -Wm-yt0x03 -Wm-yo8 -Wm-ya1
+
+HOST_CC ?= cc
+HOST_CFLAGS := -std=c99 -Wall -Wextra -Wno-unused-parameter -O0 -g -Isrc-rom
+
+.PHONY: all clean check-gbdk test-c
+
+all: $(WEB_ROM)
+
+check-gbdk:
+	@test -x "$(LCC)" || (echo "GBDK lcc not found at $(LCC). Run npm run setup:gbdk first." && exit 1)
+
+$(ROM): $(SRC) src-rom/game-logic.h src-rom/cecs.h Makefile | check-gbdk
+	@mkdir -p dist
+	$(LCC) $(LCCFLAGS) -o $(ROM) $(SRC)
+
+$(WEB_ROM): $(ROM)
+	@mkdir -p public/roms
+	cp $(ROM) $(WEB_ROM)
+
+test-c:
+	@mkdir -p test-artifacts
+	$(HOST_CC) $(HOST_CFLAGS) -o test-artifacts/test-logic test/c/test_logic.c src-rom/game-logic.c src-rom/password.c
+	./test-artifacts/test-logic
+
+clean:
+	rm -rf dist public/roms/$(PROJECT).gb site-dist test-artifacts a.ihx a.lk a.map a.noi
