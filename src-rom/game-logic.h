@@ -43,7 +43,8 @@ typedef struct BWInput {
 } BWInput;
 
 enum BWScene {
-    BW_SCENE_TITLE = 0,
+    BW_SCENE_SPLASH = 0,
+    BW_SCENE_TITLE,
     BW_SCENE_STAGE_INTRO,
     BW_SCENE_PLAY,
     BW_SCENE_PAUSE,
@@ -218,6 +219,7 @@ typedef struct BWGame {
     uint8_t boss_trial_stage;
     uint8_t clear_timer;
     uint8_t intro_timer;
+    uint8_t splash_timer;
     uint8_t last_sfx;
     uint8_t medal_spawned;
     uint8_t midboss_spawned;
