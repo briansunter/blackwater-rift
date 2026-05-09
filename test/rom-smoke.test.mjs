@@ -8,6 +8,7 @@ const logicPath = new URL("../src-rom/game-logic.c", import.meta.url);
 const headerPath = new URL("../src-rom/game-logic.h", import.meta.url);
 const mainPath = new URL("../src-rom/main.c", import.meta.url);
 const assetsPath = new URL("../src-rom/assets.c", import.meta.url);
+const passwordPath = new URL("../src-rom/password.c", import.meta.url);
 const specPath = new URL("../specification.md", import.meta.url);
 const makefilePath = new URL("../Makefile", import.meta.url);
 
@@ -144,4 +145,20 @@ test("HUD renders on the window layer while the playfield scrolls independently"
   assert.match(main, /hud_window_lcd[\s\S]*HIDE_WIN;/);
   assert.match(main, /add_LCD\(hud_window_lcd\);/);
   assert.match(main, /SCY_REG = \(uint8_t\)bw_game\.scroll_y;/);
+});
+
+/* Bw_make_password used to live in `#pragma bank 2`. The GBDK linker placed the
+ * banked-call trampoline and the LCD STAT ISR dispatcher in bank 1 (since bank 0
+ * was full), so calling bw_make_password switched bank 1 out at 0x4000-0x7FFF and
+ * any return into the trampoline (or any LCD STAT interrupt during the call) read
+ * 0xFF from the now-mapped bank 2 — which decodes to RST 38h, a one-byte loop into
+ * the crash handler. The end-of-stage 0 transition (`update_stage_flow` →
+ * `bw_make_password`) hit this every run, painting the screen with the 0x39/0x00
+ * stack-overflow pattern and freezing. Fix: keep password.c in the same bank as
+ * its only callers so no banked call is needed. */
+test("password.c is not pinned to a bank that requires a banked call from update_stage_flow", () => {
+  const password = fs.readFileSync(passwordPath, "utf8");
+  assert.doesNotMatch(password, /#pragma\s+bank\s+\d+/, "password.c must not pin to a separate bank");
+  const header = fs.readFileSync(headerPath, "utf8");
+  assert.doesNotMatch(header, /BW_PASSWORD_BANKED\s+BANKED/, "password helpers must not use BANKED in the SDCC build");
 });

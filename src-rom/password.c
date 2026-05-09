@@ -1,7 +1,3 @@
-#ifdef __SDCC
-#pragma bank 2
-#endif
-
 #include <stdint.h>
 #include "game-logic.h"
 

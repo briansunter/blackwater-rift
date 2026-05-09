@@ -8,12 +8,7 @@
 #endif
 
 #ifndef BW_PASSWORD_BANKED
-#ifdef __SDCC
-#include <gb/gb.h>
-#define BW_PASSWORD_BANKED BANKED
-#else
 #define BW_PASSWORD_BANKED
-#endif
 #endif
 
 #define BW_SCREEN_W 160u
