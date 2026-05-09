@@ -6,7 +6,7 @@ ROM := dist/$(PROJECT).gb
 WEB_ROM := public/roms/$(PROJECT).gb
 SRC := src-rom/main.c src-rom/game-logic.c src-rom/password.c src-rom/assets.c
 
-LCCFLAGS := -Wf--opt-code-size -Wm-ynBLACKWATER -Wm-yt0x03 -Wm-yo8 -Wm-ya1
+LCCFLAGS := -Wf--opt-code-size -Wm-ynBLACKWATER -Wm-yt0x03 -Wm-yo4 -Wm-ya1
 
 HOST_CC ?= cc
 HOST_CFLAGS := -std=c99 -Wall -Wextra -Wno-unused-parameter -O0 -g -Isrc-rom
@@ -18,7 +18,7 @@ all: $(WEB_ROM)
 check-gbdk:
 	@test -x "$(LCC)" || (echo "GBDK lcc not found at $(LCC). Run npm run setup:gbdk first." && exit 1)
 
-$(ROM): $(SRC) src-rom/game-logic.h src-rom/cecs.h Makefile | check-gbdk
+$(ROM): $(SRC) src-rom/game-logic.h Makefile | check-gbdk
 	@mkdir -p dist
 	$(LCC) $(LCCFLAGS) -o $(ROM) $(SRC)
 

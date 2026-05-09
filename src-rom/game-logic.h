@@ -16,31 +16,6 @@
 #endif
 #endif
 
-/* Keep c-ecs configured identically in every translation unit. */
-#ifndef CECS_MAX_ENTITIES
-#define CECS_MAX_ENTITIES 64u
-#endif
-#ifndef CECS_MAX_COMPONENTS
-#define CECS_MAX_COMPONENTS 12u
-#endif
-#ifndef CECS_MAX_RESOURCES
-#define CECS_MAX_RESOURCES 2u
-#endif
-#ifndef CECS_MAX_SYSTEMS
-#define CECS_MAX_SYSTEMS 8u
-#endif
-#ifndef CECS_MAX_QUERY_COMPONENTS
-#define CECS_MAX_QUERY_COMPONENTS 4u
-#endif
-#ifndef CECS_COMPONENT_STORAGE_BYTES
-#define CECS_COMPONENT_STORAGE_BYTES 4096u
-#endif
-#ifndef CECS_RESOURCE_STORAGE_BYTES
-#define CECS_RESOURCE_STORAGE_BYTES 64u
-#endif
-
-#include "cecs.h"
-
 #define BW_SCREEN_W 160u
 #define BW_SCREEN_H 144u
 #define BW_SCREEN_TILES_W 20u
@@ -214,6 +189,15 @@ typedef struct BWSpriteEntry {
     uint8_t flags;
 } BWSpriteEntry;
 
+/* BWHandle is a packed {slot, generation} pair stored as uint16_t.
+ * Low byte = slot index; high byte = generation. Generation 0 is the null sentinel. */
+typedef uint16_t BWHandle;
+#define BW_HANDLE_SLOT(h)        ((uint8_t)((h) & 0xffu))
+#define BW_HANDLE_GEN(h)         ((uint8_t)(((h) >> 8) & 0xffu))
+#define BW_MAKE_HANDLE(slot, gen) ((BWHandle)(((uint16_t)(uint8_t)(slot)) | ((uint16_t)(uint8_t)(gen) << 8)))
+#define BW_HANDLE_NULL           ((BWHandle)0u)
+#define BW_HANDLE_IS_NULL(h)     ((uint8_t)(BW_HANDLE_GEN(h) == 0u))
+
 typedef struct BWGame {
     uint8_t scene;
     uint8_t run_mode;
@@ -275,13 +259,12 @@ typedef struct BWGame {
     uint8_t last_input_mask;
     char password[BW_PASSWORD_LEN + 1u];
 
-    cecs_entity player;
-    cecs_entity pod;
-    cecs_entity boss;
+    BWHandle player;
+    BWHandle pod;
+    BWHandle boss;
 } BWGame;
 
 extern BWGame bw_game;
-extern cecs_world bw_world;
 
 void bw_init(void) BW_BANKED;
 void bw_start_main(uint8_t difficulty) BW_BANKED;

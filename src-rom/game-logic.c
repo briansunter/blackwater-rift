@@ -1,14 +1,6 @@
 #include <stdint.h>
 #include <string.h>
 
-#define CECS_ENABLE_RESOURCES 0u
-#define CECS_ENABLE_CONST_GET 0u
-#define CECS_ENABLE_REMOVE 0u
-#define CECS_ENABLE_QUERY_EACH 0u
-#define CECS_ENABLE_SCHEDULES 0u
-#define CECS_ENABLE_REGISTER_TYPES 0u
-#define CECS_ENABLE_LIVE_COUNT 0u
-#define CECS_IMPLEMENTATION
 #include "game-logic.h"
 
 #define BW_TILE_PX 8u
@@ -68,14 +60,25 @@ typedef struct BWRender {
     uint8_t flags;
 } BWRender;
 
-CECS_COMPONENT_DECLARE(BWPosition);
-CECS_COMPONENT_DECLARE(BWVelocity);
-CECS_COMPONENT_DECLARE(BWCollider);
-CECS_COMPONENT_DECLARE(BWObject);
-CECS_COMPONENT_DECLARE(BWRender);
 
 BWGame bw_game;
-cecs_world bw_world;
+
+#define BW_POOL_CAP 64u
+
+typedef struct BWPoolRow {
+    BWPosition pos;
+    BWVelocity vel;
+    BWCollider col;
+    BWObject   obj;
+    BWRender   ren;
+} BWPoolRow;
+
+static BWPoolRow bw_pool[BW_POOL_CAP];
+static uint8_t   bw_pool_alive[BW_POOL_CAP];
+static uint8_t   bw_pool_gen[BW_POOL_CAP];
+static uint8_t   bw_pool_free[BW_POOL_CAP];
+static uint8_t   bw_pool_free_top;
+
 static uint8_t terrain_open_count;
 static uint8_t terrain_open_stage[BW_TERRAIN_OPEN_MAX];
 static uint8_t terrain_open_x[BW_TERRAIN_OPEN_MAX];
@@ -144,7 +147,7 @@ static void update_stage_select(uint8_t mask);
 static void update_password(uint8_t mask);
 static void set_sfx(uint8_t sfx);
 static void spawn_pickup(uint8_t pickup, int16_t x, int16_t y);
-static cecs_entity spawn_enemy(uint8_t type, int16_t x, int16_t y, int8_t pattern);
+static BWHandle spawn_enemy(uint8_t type, int16_t x, int16_t y, int8_t pattern);
 static void fire_enemy_shot(int16_t x, int16_t y, int16_t vx, int16_t vy, uint8_t heavy);
 static void start_boss_trial_stage(uint8_t stage);
 
@@ -376,32 +379,69 @@ static uint8_t shot_open_terrain(int16_t x_px, int16_t y_px, uint8_t w, uint8_t 
     return 1u;
 }
 
-static void register_world(void) {
-    cecs_world_init(&bw_world);
-    CECS_COMPONENT(&bw_world, BWPosition);
-    CECS_COMPONENT(&bw_world, BWVelocity);
-    CECS_COMPONENT(&bw_world, BWCollider);
-    CECS_COMPONENT(&bw_world, BWObject);
-    CECS_COMPONENT(&bw_world, BWRender);
+static void bw_pool_init(void) {
+    uint8_t i;
+    for (i = 0u; i < BW_POOL_CAP; i++) {
+        bw_pool_alive[i] = 0u;
+        bw_pool_gen[i] = 1u;
+        bw_pool_free[i] = (uint8_t)(BW_POOL_CAP - 1u - i);
+    }
+    bw_pool_free_top = BW_POOL_CAP;
 }
 
-static BWPosition *pos_of(cecs_entity entity) {
-    return CECS_GET(&bw_world, entity, BWPosition);
+static BWHandle bw_pool_spawn(void) {
+    uint8_t slot;
+    if (bw_pool_free_top == 0u) return BW_HANDLE_NULL;
+    bw_pool_free_top--;
+    slot = bw_pool_free[bw_pool_free_top];
+    bw_pool_alive[slot] = 1u;
+    memset(&bw_pool[slot], 0, sizeof(BWPoolRow));
+    return BW_MAKE_HANDLE(slot, bw_pool_gen[slot]);
 }
 
-static BWVelocity *vel_of(cecs_entity entity) {
-    return CECS_GET(&bw_world, entity, BWVelocity);
+static void bw_pool_despawn(BWHandle h) {
+    uint8_t slot;
+    if (BW_HANDLE_IS_NULL(h)) return;
+    slot = BW_HANDLE_SLOT(h);
+    if (slot >= BW_POOL_CAP) return;
+    if (!bw_pool_alive[slot]) return;
+    if (bw_pool_gen[slot] != BW_HANDLE_GEN(h)) return;
+    bw_pool_alive[slot] = 0u;
+    bw_pool_gen[slot]++;
+    if (bw_pool_gen[slot] == 0u) bw_pool_gen[slot] = 1u;
+    bw_pool_free[bw_pool_free_top++] = slot;
 }
 
-static BWObject *obj_of(cecs_entity entity) {
-    return CECS_GET(&bw_world, entity, BWObject);
+static uint8_t bw_handle_live(BWHandle h) {
+    uint8_t slot;
+    if (BW_HANDLE_IS_NULL(h)) return 0u;
+    slot = BW_HANDLE_SLOT(h);
+    if (slot >= BW_POOL_CAP) return 0u;
+    if (!bw_pool_alive[slot]) return 0u;
+    return (uint8_t)(bw_pool_gen[slot] == BW_HANDLE_GEN(h));
 }
 
-static BWCollider *col_of(cecs_entity entity) {
-    return CECS_GET(&bw_world, entity, BWCollider);
+static BWPosition *pos_of(BWHandle h) {
+    if (!bw_handle_live(h)) return 0;
+    return &bw_pool[BW_HANDLE_SLOT(h)].pos;
 }
 
-static cecs_entity spawn_object(
+static BWVelocity *vel_of(BWHandle h) {
+    if (!bw_handle_live(h)) return 0;
+    return &bw_pool[BW_HANDLE_SLOT(h)].vel;
+}
+
+static BWObject *obj_of(BWHandle h) {
+    if (!bw_handle_live(h)) return 0;
+    return &bw_pool[BW_HANDLE_SLOT(h)].obj;
+}
+
+static BWCollider *col_of(BWHandle h) {
+    if (!bw_handle_live(h)) return 0;
+    return &bw_pool[BW_HANDLE_SLOT(h)].col;
+}
+
+static BWHandle spawn_object(
     uint8_t type,
     uint8_t subtype,
     int16_t x,
@@ -412,39 +452,33 @@ static cecs_entity spawn_object(
     uint8_t tile,
     uint8_t w,
     uint8_t h) {
-    cecs_entity entity;
-    BWPosition p;
-    BWVelocity v;
-    BWCollider c;
-    BWObject o;
-    BWRender r;
+    BWHandle entity;
+    uint8_t slot;
+    BWPoolRow *row;
 
-    entity = cecs_spawn(&bw_world);
-    if (cecs_entity_is_null(entity)) return entity;
+    entity = bw_pool_spawn();
+    if (BW_HANDLE_IS_NULL(entity)) return entity;
+    slot = BW_HANDLE_SLOT(entity);
+    row = &bw_pool[slot];
 
-    p.x = BW_FIX(x);
-    p.y = BW_FIX(y);
-    v.x = vx;
-    v.y = vy;
-    c.ox = (int8_t)(-((int8_t)w / 2));
-    c.oy = (int8_t)(-((int8_t)h / 2));
-    c.w = w;
-    c.h = h;
-    o.type = type;
-    o.subtype = subtype;
-    o.state = 0u;
-    o.flags = 0u;
-    o.hp = hp;
-    o.timer = 0u;
-    o.cooldown = 0u;
-    r.tile = tile;
-    r.flags = 0u;
+    row->pos.x = BW_FIX(x);
+    row->pos.y = BW_FIX(y);
+    row->vel.x = vx;
+    row->vel.y = vy;
+    row->col.ox = (int8_t)(-((int8_t)w / 2));
+    row->col.oy = (int8_t)(-((int8_t)h / 2));
+    row->col.w = w;
+    row->col.h = h;
+    row->obj.type = type;
+    row->obj.subtype = subtype;
+    row->obj.state = 0u;
+    row->obj.flags = 0u;
+    row->obj.hp = hp;
+    row->obj.timer = 0u;
+    row->obj.cooldown = 0u;
+    row->ren.tile = tile;
+    row->ren.flags = 0u;
 
-    CECS_ADD(&bw_world, entity, BWPosition, &p);
-    CECS_ADD(&bw_world, entity, BWVelocity, &v);
-    CECS_ADD(&bw_world, entity, BWCollider, &c);
-    CECS_ADD(&bw_world, entity, BWObject, &o);
-    CECS_ADD(&bw_world, entity, BWRender, &r);
     return entity;
 }
 
@@ -464,7 +498,7 @@ static uint8_t rect_hit(
         (int16_t)(ay + (int16_t)ah) > by);
 }
 
-static uint8_t entity_rect(cecs_entity entity, int16_t *x, int16_t *y, uint8_t *w, uint8_t *h) {
+static uint8_t entity_rect(BWHandle entity, int16_t *x, int16_t *y, uint8_t *w, uint8_t *h) {
     BWPosition *p;
     BWCollider *c;
     p = pos_of(entity);
@@ -482,9 +516,9 @@ static void set_sfx(uint8_t sfx) {
 }
 
 static void spawn_explosion(int16_t x, int16_t y) {
-    cecs_entity e;
+    BWHandle e;
     e = spawn_object(BW_OBJ_EXPLOSION, 0u, x, y, 0, 0, 1, 22u, 8u, 8u);
-    if (!cecs_entity_is_null(e)) {
+    if (!BW_HANDLE_IS_NULL(e)) {
         BWObject *o = obj_of(e);
         o->timer = 18u;
     }
@@ -507,13 +541,11 @@ static uint16_t boss_time_bonus(void) {
 }
 
 static void clear_enemy_bullets(void) {
-    cecs_query query;
-    cecs_query_init(&query, &bw_world);
-    cecs_query_require(&query, BWObject_component_id);
-    while (cecs_query_next(&query)) {
-        BWObject *o = CECS_QUERY_GET(&query, BWObject);
-        if (o != 0 && o->type == BW_OBJ_ENEMY_SHOT) {
-            cecs_despawn(&bw_world, query.entity);
+    uint8_t i;
+    for (i = 0u; i < BW_POOL_CAP; i++) {
+        if (!bw_pool_alive[i]) continue;
+        if (bw_pool[i].obj.type == BW_OBJ_ENEMY_SHOT) {
+            bw_pool_despawn(BW_MAKE_HANDLE(i, bw_pool_gen[i]));
         }
     }
 }
@@ -594,7 +626,7 @@ static void enemy_destroyed(BWObject *enemy, int16_t x, int16_t y) {
     }
 }
 
-static void damage_entity(cecs_entity entity, int16_t damage) {
+static void damage_entity(BWHandle entity, int16_t damage) {
     BWObject *o;
     BWPosition *p;
     o = obj_of(entity);
@@ -621,14 +653,14 @@ static void damage_entity(cecs_entity entity, int16_t damage) {
         int16_t x = p ? (int16_t)(p->x >> BW_FP_SHIFT) : 80;
         int16_t y = p ? (int16_t)(p->y >> BW_FP_SHIFT) : 72;
         if (o->type == BW_OBJ_ENEMY) enemy_destroyed(o, x, y);
-        cecs_despawn(&bw_world, entity);
+        bw_pool_despawn(entity);
     }
 }
 
 static void spawn_player_shot(int16_t x, int16_t y, int16_t vx, int16_t vy, uint8_t power, uint8_t flags, uint8_t tile) {
-    cecs_entity e;
+    BWHandle e;
     e = spawn_object(BW_OBJ_PLAYER_SHOT, bw_game.weapon, x, y, vx, vy, power, tile, 5u, 5u);
-    if (!cecs_entity_is_null(e)) {
+    if (!BW_HANDLE_IS_NULL(e)) {
         BWObject *o = obj_of(e);
         o->flags = flags;
         o->timer = (flags & BW_FLAG_MINE) ? 61u : 90u;
@@ -706,9 +738,9 @@ static void fire_weapon(uint8_t charged) {
 }
 
 static void fire_enemy_shot(int16_t x, int16_t y, int16_t vx, int16_t vy, uint8_t heavy) {
-    cecs_entity e;
+    BWHandle e;
     e = spawn_object(BW_OBJ_ENEMY_SHOT, heavy ? 1u : 0u, x, y, vx, vy, 1, heavy ? 19u : 18u, heavy ? 6u : 4u, heavy ? 6u : 4u);
-    if (!cecs_entity_is_null(e)) {
+    if (!BW_HANDLE_IS_NULL(e)) {
         BWObject *o = obj_of(e);
         o->flags = heavy ? BW_FLAG_HEAVY : BW_FLAG_BLOCKABLE;
     }
@@ -720,23 +752,23 @@ static void spawn_laser_column(int16_t x, int16_t y_top, uint8_t active) {
     limit = active == 2u ? 3u : 7u;
     for (i = 0u; i < limit; i++) {
         int16_t y = (int16_t)(y_top + (int16_t)(i * 16u));
-        cecs_entity e;
+        BWHandle e;
         if (y > 148) break;
         e = spawn_object(BW_OBJ_HAZARD, active ? BW_HAZARD_ACTIVE : BW_HAZARD_WARNING, x, y, 0, 0, 1, active ? 20u : 16u, 5u, 16u);
-        if (!cecs_entity_is_null(e)) {
+        if (!BW_HANDLE_IS_NULL(e)) {
             BWObject *o = obj_of(e);
             o->timer = 14u;
         }
     }
 }
 
-static cecs_entity spawn_enemy(uint8_t type, int16_t x, int16_t y, int8_t pattern) {
-    cecs_entity e;
+static BWHandle spawn_enemy(uint8_t type, int16_t x, int16_t y, int8_t pattern) {
+    BWHandle e;
     uint8_t hp;
     hp = enemy_hp[type % BW_ENEMY_TYPE_COUNT];
     if (bw_game.difficulty == BW_DIFFICULTY_ACE && hp < 9u) hp++;
     e = spawn_object(BW_OBJ_ENEMY, type, x, y, 0, BW_FIX(1), hp, (uint8_t)(40u + type), (type == BW_ENEMY_GATE_WALKER) ? 14u : 8u, (type == BW_ENEMY_GATE_WALKER) ? 14u : 8u);
-    if (!cecs_entity_is_null(e)) {
+    if (!BW_HANDLE_IS_NULL(e)) {
         BWObject *o = obj_of(e);
         BWVelocity *v = vel_of(e);
         o->state = (uint8_t)pattern;
@@ -761,9 +793,9 @@ static void spawn_midboss(void) {
         BW_ENEMY_CORE_EYE,
         BW_ENEMY_CORE_EYE
     };
-    cecs_entity e;
+    BWHandle e;
     e = spawn_enemy(midboss_types[bw_game.stage], 80, 8, 0);
-    if (!cecs_entity_is_null(e)) {
+    if (!BW_HANDLE_IS_NULL(e)) {
         BWObject *o = obj_of(e);
         BWVelocity *v = vel_of(e);
         o->flags |= BW_FLAG_MINIBOSS;
@@ -778,7 +810,7 @@ static void spawn_midboss(void) {
 }
 
 static void spawn_boss(void) {
-    cecs_entity e;
+    BWHandle e;
     uint8_t boss;
     boss = bw_game.stage;
     bw_game.checkpoint = 2u;
@@ -789,7 +821,7 @@ static void spawn_boss(void) {
     if (boss == BW_BOSS_BLACKWATER_CORE) bw_game.boss_max_hp = 132u;
     bw_game.boss_hp = bw_game.boss_max_hp;
     e = spawn_object(BW_OBJ_BOSS_PART, boss, 80, 35, BW_FIX(1), 0, (int16_t)bw_game.boss_max_hp, (uint8_t)(60u + boss), 28u, 18u);
-    if (!cecs_entity_is_null(e)) {
+    if (!BW_HANDLE_IS_NULL(e)) {
         bw_game.boss = e;
     }
     set_sfx(BW_SFX_WARNING);
@@ -881,28 +913,28 @@ void bw_test_spawn_player_shot(int16_t x, int16_t y, uint8_t power) {
 }
 
 int16_t bw_test_enemy_hp(uint8_t type) {
-    cecs_query query;
-    cecs_query_init(&query, &bw_world);
-    cecs_query_require(&query, BWObject_component_id);
-    while (cecs_query_next(&query)) {
-        BWObject *o = CECS_QUERY_GET(&query, BWObject);
-        if (o != 0 && o->type == BW_OBJ_ENEMY && o->subtype == type) return o->hp;
+    uint8_t i;
+    for (i = 0u; i < BW_POOL_CAP; i++) {
+        if (!bw_pool_alive[i]) continue;
+        {
+            BWObject *o = &bw_pool[i].obj;
+            if (o->type == BW_OBJ_ENEMY && o->subtype == type) return o->hp;
+        }
     }
     return -1;
 }
 
 void bw_test_set_object_position(uint8_t type, uint8_t subtype, int16_t x, int16_t y) {
-    cecs_query query;
-    cecs_query_init(&query, &bw_world);
-    cecs_query_require(&query, BWObject_component_id);
-    cecs_query_require(&query, BWPosition_component_id);
-    while (cecs_query_next(&query)) {
-        BWObject *o = CECS_QUERY_GET(&query, BWObject);
-        BWPosition *p = CECS_QUERY_GET(&query, BWPosition);
-        if (o != 0 && p != 0 && o->type == type && o->subtype == subtype) {
-            p->x = BW_FIX(x);
-            p->y = BW_FIX(y);
-            return;
+    uint8_t i;
+    for (i = 0u; i < BW_POOL_CAP; i++) {
+        if (!bw_pool_alive[i]) continue;
+        {
+            BWObject *o = &bw_pool[i].obj;
+            if (o->type == type && o->subtype == subtype) {
+                bw_pool[i].pos.x = BW_FIX(x);
+                bw_pool[i].pos.y = BW_FIX(y);
+                return;
+            }
         }
     }
 }
@@ -1070,7 +1102,7 @@ static void update_pod(void) {
     }
 }
 
-static void update_enemy(cecs_entity entity, BWObject *o, BWPosition *p, BWVelocity *v) {
+static void update_enemy(BWHandle entity, BWObject *o, BWPosition *p, BWVelocity *v) {
     int16_t x;
     int16_t y;
     BWPosition *pp;
@@ -1141,7 +1173,7 @@ static void update_enemy(cecs_entity entity, BWObject *o, BWPosition *p, BWVeloc
         fire_enemy_shot(x, y, BW_FIX(1), BW_FIX(1), 1u);
         fire_enemy_shot(x, y, (int16_t)-BW_FIX(1), BW_FIX(1), 1u);
         spawn_explosion(x, y);
-        cecs_despawn(&bw_world, entity);
+        bw_pool_despawn(entity);
         return;
     }
     move_downscreen_object(p, v);
@@ -1150,7 +1182,7 @@ static void update_enemy(cecs_entity entity, BWObject *o, BWPosition *p, BWVeloc
     if (x < 4 || x > 156) v->x = (int16_t)-v->x;
     if (y > 156) {
         cinder_tread_removed(o);
-        cecs_despawn(&bw_world, entity);
+        bw_pool_despawn(entity);
     }
 }
 
@@ -1245,195 +1277,190 @@ static void update_boss(BWObject *o, BWPosition *p, BWVelocity *v) {
         if (bw_game.shield) bw_game.score += 3000u;
         if (bw_game.medals & (uint8_t)(1u << bw_game.stage)) bw_game.score += 5000u;
         spawn_explosion(x, y);
-        cecs_despawn(&bw_world, bw_game.boss);
+        bw_pool_despawn(bw_game.boss);
     }
 }
 
 static void update_objects(void) {
-    cecs_query query;
-    cecs_query_init(&query, &bw_world);
-    cecs_query_require(&query, BWObject_component_id);
-    cecs_query_require(&query, BWPosition_component_id);
-    cecs_query_require(&query, BWVelocity_component_id);
-    while (cecs_query_next(&query)) {
-        BWObject *o = CECS_QUERY_GET(&query, BWObject);
-        BWPosition *p = CECS_QUERY_GET(&query, BWPosition);
-        BWVelocity *v = CECS_QUERY_GET(&query, BWVelocity);
-        int16_t y;
-        if (o == 0 || p == 0 || v == 0) continue;
-        if (o->type == BW_OBJ_PLAYER || o->type == BW_OBJ_POD) continue;
-        if (o->type == BW_OBJ_ENEMY) {
-            update_enemy(query.entity, o, p, v);
-            continue;
-        }
-        if (o->type == BW_OBJ_BOSS_PART) {
-            update_boss(o, p, v);
-            continue;
-        }
-        if (o->type == BW_OBJ_PLAYER_SHOT || o->type == BW_OBJ_ENEMY_SHOT || o->type == BW_OBJ_PICKUP) {
-            if (o->type == BW_OBJ_PLAYER_SHOT && (o->flags & BW_FLAG_MINE)) {
-                move_downscreen_object(p, v);
-                if (o->timer) o->timer--;
-                if (o->timer == 0u) {
-                    p->x -= BW_FIX(8);
-                    spawn_player_shot((int16_t)((p->x >> BW_FP_SHIFT) + 16), (int16_t)(p->y >> BW_FP_SHIFT), BW_FIX(1), 0, o->hp, BW_FLAG_PIERCING, 14u);
-                    spawn_player_shot((int16_t)(p->x >> BW_FP_SHIFT), (int16_t)(p->y >> BW_FP_SHIFT), (int16_t)-BW_FIX(1), 0, o->hp, BW_FLAG_PIERCING, 14u);
-                    if (o->flags & BW_FLAG_PIERCING) {
-                        spawn_player_shot((int16_t)((p->x >> BW_FP_SHIFT) + 8), (int16_t)((p->y >> BW_FP_SHIFT) - 8), 0, (int16_t)-BW_FIX(1), o->hp, BW_FLAG_PIERCING, 14u);
-                        spawn_player_shot((int16_t)((p->x >> BW_FP_SHIFT) + 8), (int16_t)((p->y >> BW_FP_SHIFT) + 8), 0, BW_FIX(1), o->hp, BW_FLAG_PIERCING, 14u);
-                    }
-                    cecs_despawn(&bw_world, query.entity);
-                    continue;
-                }
-            } else {
-                if (o->type == BW_OBJ_ENEMY_SHOT || o->type == BW_OBJ_PICKUP) {
+    uint8_t i;
+    for (i = 0u; i < BW_POOL_CAP; i++) {
+        if (!bw_pool_alive[i]) continue;
+        {
+            BWObject *o = &bw_pool[i].obj;
+            BWPosition *p = &bw_pool[i].pos;
+            BWVelocity *v = &bw_pool[i].vel;
+            BWHandle entity = BW_MAKE_HANDLE(i, bw_pool_gen[i]);
+            int16_t y;
+            if (o->type == BW_OBJ_PLAYER || o->type == BW_OBJ_POD) continue;
+            if (o->type == BW_OBJ_ENEMY) {
+                update_enemy(entity, o, p, v);
+                continue;
+            }
+            if (o->type == BW_OBJ_BOSS_PART) {
+                update_boss(o, p, v);
+                continue;
+            }
+            if (o->type == BW_OBJ_PLAYER_SHOT || o->type == BW_OBJ_ENEMY_SHOT || o->type == BW_OBJ_PICKUP) {
+                if (o->type == BW_OBJ_PLAYER_SHOT && (o->flags & BW_FLAG_MINE)) {
                     move_downscreen_object(p, v);
-                    if (o->type == BW_OBJ_PICKUP) {
-                        if (p->x < BW_FIX(8) || p->x > BW_FIX(152)) v->x = (int16_t)-v->x;
+                    if (o->timer) o->timer--;
+                    if (o->timer == 0u) {
+                        p->x -= BW_FIX(8);
+                        spawn_player_shot((int16_t)((p->x >> BW_FP_SHIFT) + 16), (int16_t)(p->y >> BW_FP_SHIFT), BW_FIX(1), 0, o->hp, BW_FLAG_PIERCING, 14u);
+                        spawn_player_shot((int16_t)(p->x >> BW_FP_SHIFT), (int16_t)(p->y >> BW_FP_SHIFT), (int16_t)-BW_FIX(1), 0, o->hp, BW_FLAG_PIERCING, 14u);
+                        if (o->flags & BW_FLAG_PIERCING) {
+                            spawn_player_shot((int16_t)((p->x >> BW_FP_SHIFT) + 8), (int16_t)((p->y >> BW_FP_SHIFT) - 8), 0, (int16_t)-BW_FIX(1), o->hp, BW_FLAG_PIERCING, 14u);
+                            spawn_player_shot((int16_t)((p->x >> BW_FP_SHIFT) + 8), (int16_t)((p->y >> BW_FP_SHIFT) + 8), 0, BW_FIX(1), o->hp, BW_FLAG_PIERCING, 14u);
+                        }
+                        bw_pool_despawn(entity);
+                        continue;
                     }
                 } else {
-                    p->x += v->x;
-                    p->y += v->y;
+                    if (o->type == BW_OBJ_ENEMY_SHOT || o->type == BW_OBJ_PICKUP) {
+                        move_downscreen_object(p, v);
+                        if (o->type == BW_OBJ_PICKUP) {
+                            if (p->x < BW_FIX(8) || p->x > BW_FIX(152)) v->x = (int16_t)-v->x;
+                        }
+                    } else {
+                        p->x += v->x;
+                        p->y += v->y;
+                    }
                 }
+                y = (int16_t)(p->y >> BW_FP_SHIFT);
+                if (o->type == BW_OBJ_PLAYER_SHOT && o->timer) o->timer--;
+                if (y < -16 || y > 160 || (o->type == BW_OBJ_PLAYER_SHOT && o->timer == 0u)) {
+                    bw_pool_despawn(entity);
+                }
+            } else if (o->type == BW_OBJ_EXPLOSION) {
+                if (o->timer) o->timer--;
+                if (o->timer == 0u) bw_pool_despawn(entity);
+            } else if (o->type == BW_OBJ_HAZARD) {
+                if (o->timer) o->timer--;
+                if (o->timer == 0u) bw_pool_despawn(entity);
             }
-            y = (int16_t)(p->y >> BW_FP_SHIFT);
-            if (o->type == BW_OBJ_PLAYER_SHOT && o->timer) o->timer--;
-            if (y < -16 || y > 160 || (o->type == BW_OBJ_PLAYER_SHOT && o->timer == 0u)) {
-                cecs_despawn(&bw_world, query.entity);
-            }
-        } else if (o->type == BW_OBJ_EXPLOSION) {
-            if (o->timer) o->timer--;
-            if (o->timer == 0u) cecs_despawn(&bw_world, query.entity);
-        } else if (o->type == BW_OBJ_HAZARD) {
-            if (o->timer) o->timer--;
-            if (o->timer == 0u) cecs_despawn(&bw_world, query.entity);
         }
     }
 }
 
 static void pod_absorb_or_damage(void) {
-    cecs_query shots;
     int16_t px;
     int16_t py;
     uint8_t pw;
     uint8_t ph;
+    uint8_t i;
     if (!entity_rect(bw_game.pod, &px, &py, &pw, &ph)) return;
-    cecs_query_init(&shots, &bw_world);
-    cecs_query_require(&shots, BWObject_component_id);
-    cecs_query_require(&shots, BWPosition_component_id);
-    cecs_query_require(&shots, BWCollider_component_id);
-    while (cecs_query_next(&shots)) {
-        BWObject *o = CECS_QUERY_GET(&shots, BWObject);
-        int16_t sx;
-        int16_t sy;
-        uint8_t sw;
-        uint8_t sh;
-        if (o == 0) continue;
-        if (!entity_rect(shots.entity, &sx, &sy, &sw, &sh)) continue;
-        if (!rect_hit(px, py, pw, ph, sx, sy, sw, sh)) continue;
-        if (o->type == BW_OBJ_ENEMY_SHOT &&
-            (((o->flags & BW_FLAG_BLOCKABLE) && !(o->flags & BW_FLAG_HEAVY)) ||
-             (bw_game.pod_upgrade == BW_POD_CORE_GUARD && (o->flags & BW_FLAG_HEAVY)))) {
-            cecs_despawn(&bw_world, shots.entity);
-            set_sfx(BW_SFX_ENEMY_HIT);
-        } else if (o->type == BW_OBJ_ENEMY || o->type == BW_OBJ_BOSS_PART) {
-            damage_entity(shots.entity, (int16_t)((bw_game.pod_upgrade == BW_POD_CORE_SPIKE || bw_game.boss_phase == 2u) ? 3 : 1));
-            if (bw_game.pod_state == BW_POD_LAUNCHED &&
-                (o->type == BW_OBJ_BOSS_PART || o->subtype == BW_ENEMY_SHELLBACK || o->subtype == BW_ENEMY_GATE_WALKER)) {
-                bw_game.pod_state = BW_POD_RETURNING;
+    for (i = 0u; i < BW_POOL_CAP; i++) {
+        if (!bw_pool_alive[i]) continue;
+        {
+            BWObject *o = &bw_pool[i].obj;
+            BWHandle entity = BW_MAKE_HANDLE(i, bw_pool_gen[i]);
+            int16_t sx;
+            int16_t sy;
+            uint8_t sw;
+            uint8_t sh;
+            if (!entity_rect(entity, &sx, &sy, &sw, &sh)) continue;
+            if (!rect_hit(px, py, pw, ph, sx, sy, sw, sh)) continue;
+            if (o->type == BW_OBJ_ENEMY_SHOT &&
+                (((o->flags & BW_FLAG_BLOCKABLE) && !(o->flags & BW_FLAG_HEAVY)) ||
+                 (bw_game.pod_upgrade == BW_POD_CORE_GUARD && (o->flags & BW_FLAG_HEAVY)))) {
+                bw_pool_despawn(entity);
+                set_sfx(BW_SFX_ENEMY_HIT);
+            } else if (o->type == BW_OBJ_ENEMY || o->type == BW_OBJ_BOSS_PART) {
+                damage_entity(entity, (int16_t)((bw_game.pod_upgrade == BW_POD_CORE_SPIKE || bw_game.boss_phase == 2u) ? 3 : 1));
+                if (bw_game.pod_state == BW_POD_LAUNCHED &&
+                    (o->type == BW_OBJ_BOSS_PART || o->subtype == BW_ENEMY_SHELLBACK || o->subtype == BW_ENEMY_GATE_WALKER)) {
+                    bw_game.pod_state = BW_POD_RETURNING;
+                }
             }
         }
     }
 }
 
 static void resolve_collisions(void) {
-    cecs_query shots;
     int16_t px;
     int16_t py;
     uint8_t pw;
     uint8_t ph;
+    uint8_t i;
+    uint8_t j;
 
     if (entity_rect(bw_game.player, &px, &py, &pw, &ph) && !bw_game.player_dead) {
-        cecs_query enemies;
-        cecs_query_init(&enemies, &bw_world);
-        cecs_query_require(&enemies, BWObject_component_id);
-        cecs_query_require(&enemies, BWPosition_component_id);
-        cecs_query_require(&enemies, BWCollider_component_id);
-        while (cecs_query_next(&enemies)) {
-            BWObject *o = CECS_QUERY_GET(&enemies, BWObject);
-            int16_t ex;
-            int16_t ey;
-            uint8_t ew;
-            uint8_t eh;
-            if (o == 0) continue;
-            if (o->type != BW_OBJ_ENEMY && o->type != BW_OBJ_ENEMY_SHOT && o->type != BW_OBJ_BOSS_PART && o->type != BW_OBJ_PICKUP && o->type != BW_OBJ_HAZARD) continue;
-            if (o->type == BW_OBJ_HAZARD && o->subtype != BW_HAZARD_ACTIVE) continue;
-            if (!entity_rect(enemies.entity, &ex, &ey, &ew, &eh)) continue;
-            if (!rect_hit(px, py, pw, ph, ex, ey, ew, eh)) continue;
-            if (o->type == BW_OBJ_PICKUP) {
-                collect_pickup(o->subtype);
-                cecs_despawn(&bw_world, enemies.entity);
-            } else {
-                if (o->type == BW_OBJ_ENEMY_SHOT) cecs_despawn(&bw_world, enemies.entity);
-                player_hit();
+        for (i = 0u; i < BW_POOL_CAP; i++) {
+            if (!bw_pool_alive[i]) continue;
+            {
+                BWObject *o = &bw_pool[i].obj;
+                BWHandle eh = BW_MAKE_HANDLE(i, bw_pool_gen[i]);
+                int16_t ex;
+                int16_t ey;
+                uint8_t ew;
+                uint8_t eheight;
+                if (o->type != BW_OBJ_ENEMY && o->type != BW_OBJ_ENEMY_SHOT && o->type != BW_OBJ_BOSS_PART && o->type != BW_OBJ_PICKUP && o->type != BW_OBJ_HAZARD) continue;
+                if (o->type == BW_OBJ_HAZARD && o->subtype != BW_HAZARD_ACTIVE) continue;
+                if (!entity_rect(eh, &ex, &ey, &ew, &eheight)) continue;
+                if (!rect_hit(px, py, pw, ph, ex, ey, ew, eheight)) continue;
+                if (o->type == BW_OBJ_PICKUP) {
+                    collect_pickup(o->subtype);
+                    bw_pool_despawn(eh);
+                } else {
+                    if (o->type == BW_OBJ_ENEMY_SHOT) bw_pool_despawn(eh);
+                    player_hit();
+                }
             }
         }
     }
 
-    cecs_query_init(&shots, &bw_world);
-    cecs_query_require(&shots, BWObject_component_id);
-    cecs_query_require(&shots, BWPosition_component_id);
-    cecs_query_require(&shots, BWCollider_component_id);
-    while (cecs_query_next(&shots)) {
-        BWObject *shot = CECS_QUERY_GET(&shots, BWObject);
-        int16_t sx;
-        int16_t sy;
-        uint8_t sw;
-        uint8_t sh;
-        cecs_query targets;
-        if (shot == 0 || shot->type != BW_OBJ_PLAYER_SHOT) continue;
-        if (!entity_rect(shots.entity, &sx, &sy, &sw, &sh)) continue;
-        if (shot_open_terrain(sx, sy, sw, sh)) {
-            if (!(shot->flags & BW_FLAG_PIERCING)) cecs_despawn(&bw_world, shots.entity);
-            continue;
-        }
-        cecs_query_init(&targets, &bw_world);
-        cecs_query_require(&targets, BWObject_component_id);
-        cecs_query_require(&targets, BWPosition_component_id);
-        cecs_query_require(&targets, BWCollider_component_id);
-        while (cecs_query_next(&targets)) {
-            BWObject *target = CECS_QUERY_GET(&targets, BWObject);
-            int16_t tx;
-            int16_t ty;
-            uint8_t tw;
-            uint8_t th;
-            if (target == 0) continue;
-            if (target->type != BW_OBJ_ENEMY && target->type != BW_OBJ_BOSS_PART) continue;
-            if (!entity_rect(targets.entity, &tx, &ty, &tw, &th)) continue;
-            if (!rect_hit(sx, sy, sw, sh, tx, ty, tw, th)) continue;
-            if (target->type == BW_OBJ_ENEMY &&
-                target->subtype == BW_ENEMY_SHELLBACK &&
-                (int16_t)(sy + (int16_t)(sh >> 1u)) >= (int16_t)(ty + (int16_t)(th >> 1u))) {
-                if (bw_game.stage == 5u && shot->hp <= 1) fire_enemy_shot(sx, sy, 0, difficulty_bullet_speed(), 0u);
-                set_sfx(BW_SFX_ENEMY_HIT);
-                cecs_despawn(&bw_world, shots.entity);
-                break;
+    for (i = 0u; i < BW_POOL_CAP; i++) {
+        if (!bw_pool_alive[i]) continue;
+        {
+            BWObject *shot = &bw_pool[i].obj;
+            BWHandle sh_h = BW_MAKE_HANDLE(i, bw_pool_gen[i]);
+            int16_t sx;
+            int16_t sy;
+            uint8_t sw;
+            uint8_t sh;
+            if (shot->type != BW_OBJ_PLAYER_SHOT) continue;
+            if (!entity_rect(sh_h, &sx, &sy, &sw, &sh)) continue;
+            if (shot_open_terrain(sx, sy, sw, sh)) {
+                if (!(shot->flags & BW_FLAG_PIERCING)) bw_pool_despawn(sh_h);
+                continue;
             }
-            if (target->type == BW_OBJ_BOSS_PART &&
-                bw_game.stage == BW_BOSS_MIRROR_MANTA &&
-                bw_game.boss_phase == 1u &&
-                shot->subtype != BW_WEAPON_DRILL) {
-                fire_enemy_shot(sx, sy, 0, difficulty_bullet_speed(), 0u);
-                cecs_despawn(&bw_world, shots.entity);
-                break;
+            for (j = 0u; j < BW_POOL_CAP; j++) {
+                if (!bw_pool_alive[j]) continue;
+                {
+                    BWObject *target = &bw_pool[j].obj;
+                    BWHandle th = BW_MAKE_HANDLE(j, bw_pool_gen[j]);
+                    int16_t tx;
+                    int16_t ty;
+                    uint8_t tw;
+                    uint8_t theight;
+                    if (target->type != BW_OBJ_ENEMY && target->type != BW_OBJ_BOSS_PART) continue;
+                    if (!entity_rect(th, &tx, &ty, &tw, &theight)) continue;
+                    if (!rect_hit(sx, sy, sw, sh, tx, ty, tw, theight)) continue;
+                    if (target->type == BW_OBJ_ENEMY &&
+                        target->subtype == BW_ENEMY_SHELLBACK &&
+                        (int16_t)(sy + (int16_t)(sh >> 1u)) >= (int16_t)(ty + (int16_t)(theight >> 1u))) {
+                        if (bw_game.stage == 5u && shot->hp <= 1) fire_enemy_shot(sx, sy, 0, difficulty_bullet_speed(), 0u);
+                        set_sfx(BW_SFX_ENEMY_HIT);
+                        bw_pool_despawn(sh_h);
+                        break;
+                    }
+                    if (target->type == BW_OBJ_BOSS_PART &&
+                        bw_game.stage == BW_BOSS_MIRROR_MANTA &&
+                        bw_game.boss_phase == 1u &&
+                        shot->subtype != BW_WEAPON_DRILL) {
+                        fire_enemy_shot(sx, sy, 0, difficulty_bullet_speed(), 0u);
+                        bw_pool_despawn(sh_h);
+                        break;
+                    }
+                    damage_entity(th, shot->hp);
+                    if (shot->flags & BW_FLAG_LASER) {
+                        shot->flags = 0u;
+                        spawn_player_shot((int16_t)(tx + 16), (int16_t)(ty + 4), 0, 0, 1u, BW_FLAG_PIERCING, 15u);
+                    }
+                    if (!(shot->flags & BW_FLAG_PIERCING)) bw_pool_despawn(sh_h);
+                    break;
+                }
             }
-            damage_entity(targets.entity, shot->hp);
-            if (shot->flags & BW_FLAG_LASER) {
-                shot->flags = 0u;
-                spawn_player_shot((int16_t)(tx + 16), (int16_t)(ty + 4), 0, 0, 1u, BW_FLAG_PIERCING, 15u);
-            }
-            if (!(shot->flags & BW_FLAG_PIERCING)) cecs_despawn(&bw_world, shots.entity);
-            break;
         }
     }
     pod_absorb_or_damage();
@@ -1523,7 +1550,7 @@ static void update_play(uint8_t mask) {
 }
 
 static void init_stage_common(uint8_t stage) {
-    register_world();
+    bw_pool_init();
     bw_game.stage = stage;
     bw_game.selected_stage = stage;
     bw_game.scene = BW_SCENE_STAGE_INTRO;
@@ -1555,12 +1582,12 @@ static void init_stage_common(uint8_t stage) {
     bw_game.pod_disabled_timer = 0u;
     bw_game.player = spawn_object(BW_OBJ_PLAYER, 0u, 80, 122, 0, 0, 1, 1u, 8u, 8u);
     bw_game.pod = spawn_object(BW_OBJ_POD, 0u, 80, 110, 0, 0, 3, 8u, 8u, 8u);
-    bw_game.boss = cecs_entity_null();
+    bw_game.boss = BW_HANDLE_NULL;
 }
 
 void bw_init(void) BW_BANKED {
     memset(&bw_game, 0, sizeof(bw_game));
-    register_world();
+    bw_pool_init();
     bw_game.scene = BW_SCENE_TITLE;
     bw_game.difficulty = BW_DIFFICULTY_PILOT;
     bw_game.weapon = BW_WEAPON_NEEDLE;
@@ -1789,7 +1816,7 @@ void bw_update(const BWInput *input) BW_BANKED {
     else if (bw_game.scene == BW_SCENE_STAGE_SELECT) update_stage_select(mask);
     else if (bw_game.scene == BW_SCENE_STAGE_INTRO) {
         if (bw_game.intro_timer) bw_game.intro_timer--;
-        if (bw_game.intro_timer == 0u || edge_pressed(mask, 0x40u)) bw_game.scene = BW_SCENE_PLAY;
+        if (bw_game.intro_timer == 0u || edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x10u) || edge_pressed(mask, 0x20u)) bw_game.scene = BW_SCENE_PLAY;
     } else if (bw_game.scene == BW_SCENE_PLAY) update_play(mask);
     else if (bw_game.scene == BW_SCENE_PAUSE) {
         if (edge_pressed(mask, 0x40u)) bw_game.scene = BW_SCENE_PLAY;
@@ -1807,18 +1834,18 @@ void bw_update(const BWInput *input) BW_BANKED {
 
 #ifndef __SDCC
 uint8_t bw_live_objects(void) BW_BANKED {
-    return (uint8_t)bw_world.live_count;
+    return (uint8_t)(BW_POOL_CAP - bw_pool_free_top);
 }
 
 static uint8_t count_objects_matching(uint8_t type, uint8_t subtype, uint8_t match_subtype) {
-    cecs_query query;
-    uint8_t count;
-    count = 0u;
-    cecs_query_init(&query, &bw_world);
-    cecs_query_require(&query, BWObject_component_id);
-    while (cecs_query_next(&query)) {
-        BWObject *o = CECS_QUERY_GET(&query, BWObject);
-        if (o != 0 && o->type == type && (!match_subtype || o->subtype == subtype)) count++;
+    uint8_t i;
+    uint8_t count = 0u;
+    for (i = 0u; i < BW_POOL_CAP; i++) {
+        if (!bw_pool_alive[i]) continue;
+        {
+            BWObject *o = &bw_pool[i].obj;
+            if (o->type == type && (!match_subtype || o->subtype == subtype)) count++;
+        }
     }
     return count;
 }
@@ -1861,21 +1888,17 @@ static uint8_t pod_render_tile(void) {
 }
 
 uint8_t bw_collect_sprites(BWSpriteEntry *out, uint8_t max_count) BW_BANKED {
-    cecs_query query;
-    uint8_t count;
-    count = 0u;
+    uint8_t count = 0u;
+    uint8_t i;
     if (out == 0 || max_count == 0u) return 0u;
-    cecs_query_init(&query, &bw_world);
-    cecs_query_require(&query, BWObject_component_id);
-    cecs_query_require(&query, BWPosition_component_id);
-    cecs_query_require(&query, BWRender_component_id);
-    while (cecs_query_next(&query)) {
-        BWObject *o = CECS_QUERY_GET(&query, BWObject);
-        BWPosition *p = CECS_QUERY_GET(&query, BWPosition);
-        BWRender *r = CECS_QUERY_GET(&query, BWRender);
+    for (i = 0u; i < BW_POOL_CAP; i++) {
+        if (!bw_pool_alive[i]) continue;
+        {
+        BWObject *o = &bw_pool[i].obj;
+        BWPosition *p = &bw_pool[i].pos;
+        BWRender *r = &bw_pool[i].ren;
         int16_t x;
         int16_t y;
-        if (o == 0 || p == 0 || r == 0) continue;
         if (o->type == BW_OBJ_PLAYER && bw_game.player_dead) continue;
         if (o->type == BW_OBJ_PLAYER && bw_game.invuln_timer && (bw_game.invuln_timer & 4u)) continue;
         x = (int16_t)((p->x >> BW_FP_SHIFT) - 4);
@@ -1909,6 +1932,7 @@ uint8_t bw_collect_sprites(BWSpriteEntry *out, uint8_t max_count) BW_BANKED {
             continue;
         } else {
             add_sprite_entry(out, &count, max_count, r->tile, x, y, r->flags);
+        }
         }
     }
     if (bw_game.charge_frames >= 20u && count < max_count &&

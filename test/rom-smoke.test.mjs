@@ -8,7 +8,6 @@ const logicPath = new URL("../src-rom/game-logic.c", import.meta.url);
 const headerPath = new URL("../src-rom/game-logic.h", import.meta.url);
 const mainPath = new URL("../src-rom/main.c", import.meta.url);
 const assetsPath = new URL("../src-rom/assets.c", import.meta.url);
-const ecsPath = new URL("../src-rom/cecs.h", import.meta.url);
 const specPath = new URL("../specification.md", import.meta.url);
 const makefilePath = new URL("../Makefile", import.meta.url);
 
@@ -55,17 +54,18 @@ test("browser ROM copy matches the built ROM", () => {
   assert.deepEqual(fs.readFileSync(webRomPath), fs.readFileSync(romPath));
 });
 
-test("implementation imports c-ecs and advertises the specification surfaces", () => {
+test("implementation uses fixed-size object pool and advertises the specification surfaces", () => {
   const logic = fs.readFileSync(logicPath, "utf8");
   const header = fs.readFileSync(headerPath, "utf8");
   const main = fs.readFileSync(mainPath, "utf8");
-  const ecs = fs.readFileSync(ecsPath, "utf8");
   const spec = fs.readFileSync(specPath, "utf8");
   const makefile = fs.readFileSync(makefilePath, "utf8");
 
-  assert.match(ecs, /cecs_world/);
-  assert.match(logic, /CECS_IMPLEMENTATION/);
-  assert.match(logic, /cecs_spawn/);
+  assert.match(header, /typedef uint16_t BWHandle;/);
+  assert.match(logic, /BW_POOL_CAP/);
+  assert.match(logic, /bw_pool_spawn/);
+  assert.doesNotMatch(logic, /CECS_IMPLEMENTATION/);
+  assert.doesNotMatch(logic, /cecs_spawn/);
   assert.match(header, /BW_STAGE_COUNT 6u/);
   assert.match(header, /BW_WEAPON_COUNT 5u/);
   assert.match(header, /BW_ENEMY_TYPE_COUNT 12u/);
