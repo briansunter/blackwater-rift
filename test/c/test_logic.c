@@ -23,6 +23,14 @@ static void run_frames(uint16_t frames) {
     for (i = 0; i < frames; i++) tick_empty();
 }
 
+/* The play scene gates world progress (scroll, enemy/pickup updates, wave spawns,
+ * stage_timer) on (bw_game.frame & 1u) == 0u so the ship can stay responsive while
+ * the world feels paced. Tests that rely on world progress need to tick at least
+ * one frame where the gate is open; world_tick guarantees that. */
+static void world_tick(void) {
+    do { tick_empty(); } while (bw_game.frame & 1u);
+}
+
 static void run_safe_frames(uint16_t frames) {
     uint16_t i;
     for (i = 0; i < frames; i++) {
@@ -177,6 +185,7 @@ static void test_stage_motion_direction(void) {
     uint16_t scroll1;
     uint16_t scroll2;
     uint16_t scroll3;
+    uint16_t scroll4;
 
     bw_init();
     bw_game.scene = bw_start_stage(0u);
@@ -201,21 +210,70 @@ static void test_stage_motion_direction(void) {
     scroll2 = bw_game.scroll_y;
     tick_empty();
     scroll3 = bw_game.scroll_y;
-    assert((uint16_t)(scroll1 + 2u) == scroll0);
-    assert((uint16_t)(scroll2 + 2u) == scroll1);
-    assert((uint16_t)(scroll3 + 2u) == scroll2);
+    tick_empty();
+    scroll4 = bw_game.scroll_y;
+    /* World tick gates on (frame & 1u) == 0u, so scroll holds for one frame and drops 1 the next. */
+    assert(scroll1 == scroll0);
+    assert((uint16_t)(scroll2 + 1u) == scroll1);
+    assert(scroll3 == scroll2);
+    assert((uint16_t)(scroll4 + 1u) == scroll3);
 
     bw_game.scene = bw_start_stage(0u);
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
-    run_frames(19u);
+    run_frames(38u);
     enemy_before = min_sprite_y(40u, (uint8_t)(40u + BW_ENEMY_TYPE_COUNT));
     assert(enemy_before != 255u);
-    run_frames(2u);
+    run_frames(4u);
     enemy_after = min_sprite_y(40u, (uint8_t)(40u + BW_ENEMY_TYPE_COUNT));
     assert(enemy_after > enemy_before);
 
     puts("PASS stage motion direction");
+}
+
+static void test_stage_timer_advances_every_other_frame(void) {
+    uint16_t timer0;
+
+    bw_init();
+    bw_game.scene = bw_start_stage(0u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.invuln_timer = 255u;
+    timer0 = bw_game.stage_timer;
+    run_frames(20u);
+    /* World tick gates on (frame & 1u) == 0u, so stage_timer increments on
+     * exactly half the frames. After 20 frames, exactly 10 increments. */
+    assert((uint16_t)(bw_game.stage_timer - timer0) == 10u);
+
+    puts("PASS stage timer halved");
+}
+
+static void test_player_input_responds_on_gated_off_frame(void) {
+    BWInput input;
+    int16_t vy_before;
+    int16_t vy_after;
+
+    bw_init();
+    bw_game.scene = bw_start_main(BW_DIFFICULTY_PILOT);
+    enter_play();
+    bw_game.invuln_timer = 0u;
+
+    /* Land on an even frame so the next bw_update lands on an odd frame
+     * (the gated-off half of the world tick). */
+    if ((bw_game.frame & 1u) != 0u) tick_empty();
+    assert((bw_game.frame & 1u) == 0u);
+
+    memset(&input, 0, sizeof(input));
+    input.up = 1u;
+    vy_before = bw_test_player_vy();
+    bw_update(&input);
+    vy_after = bw_test_player_vy();
+
+    /* The frame just ticked is gated off for world updates, but the player
+     * still accelerated upward — update_player runs every frame regardless. */
+    assert((bw_game.frame & 1u) == 1u);
+    assert(vy_after < vy_before);
+
+    puts("PASS player input responds on gated frame");
 }
 
 static void assert_shot_opens_terrain(uint8_t stage, uint16_t scroll_y, uint8_t screen_y, uint8_t expected, uint8_t floor) {
@@ -261,7 +319,7 @@ static void test_player_shots_open_terrain(void) {
     x--;
     y--;
     bw_test_spawn_player_shot((int16_t)((x << 3u) + 4u), (int16_t)((y << 3u) + 4u), 1u);
-    tick_empty();
+    world_tick();
     assert(bw_count_objects(BW_OBJ_PLAYER_SHOT) == 0u);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) > 0u);
     puts("PASS terrain shots");
@@ -318,23 +376,26 @@ static void test_pickups_drift_and_bounce(void) {
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 94u;
     bw_game.next_wave = 95u;
-    tick_empty();
+    world_tick();
     bw_game.boss_spawned = 1u;
 
     x0 = sprite_x_of_tile((uint8_t)(24u + BW_PICKUP_POWER));
     assert(x0 != 255u);
-    run_safe_frames(8u);
+    run_safe_frames(16u);
     x1 = sprite_x_of_tile((uint8_t)(24u + BW_PICKUP_POWER));
     assert(x1 != x0);
     moving_left = (uint8_t)(x1 < x0);
 
     bounced = 0u;
     prev = x1;
-    for (i = 0u; i < 210u && !bounced; i++) {
-        run_safe_frames(1u);
-        x = sprite_x_of_tile((uint8_t)(24u + BW_PICKUP_POWER));
-        if (x != 255u && ((moving_left && x > prev) || (!moving_left && x < prev))) bounced = 1u;
-        if (x != 255u) prev = x;
+    {
+        uint16_t j;
+        for (j = 0u; j < 420u && !bounced; j++) {
+            run_safe_frames(1u);
+            x = sprite_x_of_tile((uint8_t)(24u + BW_PICKUP_POWER));
+            if (x != 255u && ((moving_left && x > prev) || (!moving_left && x < prev))) bounced = 1u;
+            if (x != 255u) prev = x;
+        }
     }
     assert(bounced);
     puts("PASS pickup drift bounce");
@@ -352,15 +413,18 @@ static void test_important_pickups_blink_before_despawn(void) {
     bw_game.midboss_spawned = 1u;
     bw_game.stage_timer = 1044u;
     bw_game.next_wave = 1045u;
-    tick_empty();
+    world_tick();
     bw_game.boss_spawned = 1u;
 
     tile = (uint8_t)(24u + BW_PICKUP_1UP);
     assert(sprite_has_tile(tile));
-    for (i = 0u; i < 240u; i++) {
-        y = sprite_y_of_tile(tile);
-        if (y != 255u && y > 124u) break;
-        run_safe_frames(1u);
+    {
+        uint16_t j;
+        for (j = 0u; j < 480u; j++) {
+            y = sprite_y_of_tile(tile);
+            if (y != 255u && y > 124u) break;
+            run_safe_frames(1u);
+        }
     }
     y = sprite_y_of_tile(tile);
     assert(y != 255u);
@@ -376,7 +440,7 @@ static void test_rare_one_up_pickup_spawns(void) {
     bw_init();
     bw_game.scene = bw_start_stage(0u);
     bw_game.scene = BW_SCENE_PLAY;
-    run_safe_frames(1080u);
+    run_safe_frames(2160u);
     assert(bw_count_objects_of(BW_OBJ_PICKUP, BW_PICKUP_1UP) > 0u);
     puts("PASS one up pickup");
 }
@@ -411,7 +475,7 @@ static void test_side_enemy_entry_cue(void) {
     bw_game.stage_timer = 17u;
     bw_game.next_wave = 18u;
     bw_game.last_sfx = BW_SFX_NONE;
-    tick_empty();
+    world_tick();
     assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_SIGNAL_WASP) >= 2u);
     assert(bw_game.last_sfx == BW_SFX_WARNING);
     puts("PASS side enemy cue");
@@ -428,10 +492,10 @@ static uint8_t enemy_bullet_two_frame_step(uint8_t difficulty) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
 
-    for (i = 0u; i < 80u && bw_count_objects(BW_OBJ_ENEMY_SHOT) == 0u; i++) run_safe_frames(1u);
+    for (i = 0u; i < 160u && bw_count_objects(BW_OBJ_ENEMY_SHOT) == 0u; i++) run_safe_frames(1u);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) > 0u);
     y0 = sprite_y_of_tile(18u);
     assert(y0 != 255u);
@@ -520,15 +584,15 @@ static void test_enemy_roster_and_bosses(void) {
         bw_game.scene = bw_start_stage(stage);
         bw_game.scene = BW_SCENE_PLAY;
         bw_game.invuln_timer = 255u;
-        run_frames(25u);
+        run_safe_frames(50u);
         for (enemy = 0; enemy < BW_ENEMY_TYPE_COUNT; enemy++) {
             if (bw_count_objects_of(BW_OBJ_ENEMY, enemy)) seen[enemy] = 1u;
         }
-        run_frames(96u);
+        run_safe_frames(192u);
         for (enemy = 0; enemy < BW_ENEMY_TYPE_COUNT; enemy++) {
             if (bw_count_objects_of(BW_OBJ_ENEMY, enemy)) seen[enemy] = 1u;
         }
-        run_frames(96u);
+        run_safe_frames(192u);
         for (enemy = 0; enemy < BW_ENEMY_TYPE_COUNT; enemy++) {
             if (bw_count_objects_of(BW_OBJ_ENEMY, enemy)) seen[enemy] = 1u;
         }
@@ -537,7 +601,7 @@ static void test_enemy_roster_and_bosses(void) {
         bw_game.scene = BW_SCENE_PLAY;
         bw_game.invuln_timer = 255u;
         bw_game.stage_timer = 1219u;
-        tick_empty();
+        world_tick();
         assert(bw_game.boss_spawned);
         assert(bw_count_objects(BW_OBJ_BOSS_PART) == 1u);
         assert(bw_boss_health_segments() == 8u);
@@ -559,14 +623,14 @@ static void test_end_stage_boss_time_bonus(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
     bw_game.score = 0u;
     bw_game.lives = 3u;
     bw_game.shield = 1u;
     bw_game.boss_timer = 0u;
     bw_game.boss_hp = 0u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_defeated);
     assert(bw_game.score == 38000u);
 
@@ -575,7 +639,7 @@ static void test_end_stage_boss_time_bonus(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
     bw_game.score = 0u;
     bw_game.lives = 3u;
@@ -583,7 +647,7 @@ static void test_end_stage_boss_time_bonus(void) {
     bw_game.medals = 1u;
     bw_game.boss_timer = 600u;
     bw_game.boss_hp = 0u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_defeated);
     assert(bw_game.score == 30000u);
     puts("PASS end stage boss time bonus");
@@ -598,14 +662,14 @@ static void test_main_mission_completion_unlocks_extras(void) {
     bw_game.stage_timer = 1219u;
     assert(bw_game.boss_trial_unlocked == 0u);
     assert(bw_game.sound_test_unlocked == 0u);
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
 
     bw_game.boss_hp = 0u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_defeated);
     bw_game.clear_timer = 1u;
-    tick_empty();
+    world_tick();
     assert(bw_game.scene == BW_SCENE_ENDING);
     assert(bw_game.highest_stage == (uint8_t)(BW_STAGE_COUNT - 1u));
     assert(bw_game.boss_trial_unlocked == 1u);
@@ -784,7 +848,7 @@ static void test_player_death_spawns_explosion_and_respawns(void) {
     bw_game.speed_level = 2u;
     bw_test_spawn_enemy_shot(32, 32, 0u);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) > 0u);
-    tick_empty();
+    world_tick();
 
     assert(bw_game.player_dead == 1u);
     assert(bw_game.lives == 2u);
@@ -795,10 +859,10 @@ static void test_player_death_spawns_explosion_and_respawns(void) {
     assert(bw_count_objects(BW_OBJ_EXPLOSION) > 0u);
     assert(sprite_has_tile(22u));
 
-    run_safe_frames(6u);
+    run_safe_frames(12u);
     assert(sprite_has_tile(19u) || sprite_has_tile(18u));
 
-    run_safe_frames(80u);
+    run_safe_frames(160u);
     assert(bw_game.player_dead == 0u);
     assert(bw_player_x_px() == 80u);
     assert(bw_player_y_px() == 122u);
@@ -834,7 +898,7 @@ static void test_shield_cell_absorbs_one_hit(void) {
     bw_game.stage_timer = 55u;
     bw_test_spawn_enemy_shot(32, 32, 0u);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) > 0u);
-    tick_empty();
+    world_tick();
     assert(!bw_game.player_dead);
     assert(bw_game.shield == 0u);
     assert(bw_game.lives == lives_before);
@@ -843,7 +907,7 @@ static void test_shield_cell_absorbs_one_hit(void) {
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) == 0u);
 
     bw_game.invuln_timer = 0u;
-    tick_empty();
+    world_tick();
     assert(bw_game.player_dead);
     assert(bw_game.lives == (uint8_t)(lives_before - 1u));
     puts("PASS shield cell absorbs hit");
@@ -857,12 +921,12 @@ static void test_stage_four_vents_are_timed(void) {
     bw_game.invuln_timer = 0u;
     bw_game.scroll_y = 70u;
     bw_game.stage_timer = 0u;
-    tick_empty();
+    world_tick();
     assert(!bw_game.player_dead);
 
     bw_game.invuln_timer = 0u;
     bw_game.stage_timer = 55u;
-    tick_empty();
+    world_tick();
     assert(bw_game.player_dead);
     puts("PASS timed vents");
 }
@@ -1015,7 +1079,7 @@ static void test_shellback_front_armor(void) {
     hp = bw_test_enemy_hp(BW_ENEMY_SHELLBACK);
     assert(hp == 4);
     bw_test_spawn_player_shot(80, 76, 1u);
-    tick_empty();
+    world_tick();
     assert(bw_count_objects(BW_OBJ_PLAYER_SHOT) == 0u);
     assert(bw_test_enemy_hp(BW_ENEMY_SHELLBACK) == hp);
 
@@ -1027,7 +1091,7 @@ static void test_shellback_front_armor(void) {
     bw_test_spawn_enemy(BW_ENEMY_SHELLBACK, 80, 72);
     hp = bw_test_enemy_hp(BW_ENEMY_SHELLBACK);
     bw_test_spawn_player_shot(80, 68, 1u);
-    tick_empty();
+    world_tick();
     assert(bw_test_enemy_hp(BW_ENEMY_SHELLBACK) == (int16_t)(hp - 1));
     puts("PASS shellback front armor");
 }
@@ -1043,7 +1107,7 @@ static void test_enemy_variants(void) {
     bw_game.invuln_timer = 255u;
     bw_game.next_wave = 2000u;
     bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 80, 24);
-    run_safe_frames(2u);
+    run_safe_frames(4u);
     y_basic = sprite_y_of_tile((uint8_t)(40u + BW_ENEMY_SKIM_DART));
 
     bw_init();
@@ -1052,7 +1116,7 @@ static void test_enemy_variants(void) {
     bw_game.invuln_timer = 255u;
     bw_game.next_wave = 2000u;
     bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 80, 24);
-    run_safe_frames(2u);
+    run_safe_frames(4u);
     y_ash = sprite_y_of_tile((uint8_t)(40u + BW_ENEMY_SKIM_DART));
     assert(y_basic != 255u && y_ash != 255u);
     assert(y_ash > y_basic);
@@ -1063,7 +1127,7 @@ static void test_enemy_variants(void) {
     bw_game.invuln_timer = 255u;
     bw_game.next_wave = 2000u;
     bw_test_spawn_enemy(BW_ENEMY_REEF_TURRET, 80, 24);
-    run_safe_frames(55u);
+    run_safe_frames(110u);
     assert(bw_count_objects_of(BW_OBJ_ENEMY_SHOT, 1u) > 0u);
 
     bw_init();
@@ -1073,7 +1137,7 @@ static void test_enemy_variants(void) {
     bw_game.next_wave = 2000u;
     bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 80, 78);
     bw_test_spawn_player_shot(80, 78, 1u);
-    tick_empty();
+    world_tick();
     assert(bw_count_objects_of(BW_OBJ_ENEMY_SHOT, 0u) > 0u);
 
     bw_init();
@@ -1084,7 +1148,7 @@ static void test_enemy_variants(void) {
     bw_test_spawn_enemy(BW_ENEMY_SHELLBACK, 80, 72);
     hp = bw_test_enemy_hp(BW_ENEMY_SHELLBACK);
     bw_test_spawn_player_shot(80, 76, 1u);
-    tick_empty();
+    world_tick();
     assert(bw_test_enemy_hp(BW_ENEMY_SHELLBACK) == hp);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) >= 2u);
 
@@ -1095,7 +1159,7 @@ static void test_enemy_variants(void) {
     bw_game.next_wave = 2000u;
     bw_test_spawn_enemy(BW_ENEMY_SHELLBACK, 80, 72);
     bw_test_spawn_player_shot(80, 68, 4u);
-    tick_empty();
+    world_tick();
     assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_SHELLBACK) == 0u);
     assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_RIFT_LARVA) > 0u);
     puts("PASS enemy variants");
@@ -1114,11 +1178,11 @@ static void test_signal_wasp_fires_diagonal_shot(void) {
     bw_game.invuln_timer = 255u;
     bw_game.boss_spawned = 1u;
     bw_test_spawn_enemy(BW_ENEMY_SIGNAL_WASP, 80, 40);
-    for (i = 0u; i < 8u && bw_count_objects(BW_OBJ_ENEMY_SHOT) == 0u; i++) tick_empty();
+    for (i = 0u; i < 16u && bw_count_objects(BW_OBJ_ENEMY_SHOT) == 0u; i++) tick_empty();
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) > 0u);
     x0 = sprite_x_of_tile(18u);
     y0 = sprite_y_of_tile(18u);
-    tick_empty();
+    world_tick();
     x1 = sprite_x_of_tile(18u);
     y1 = sprite_y_of_tile(18u);
     assert(x0 != 255u && y0 != 255u && x1 != 255u && y1 != 255u);
@@ -1134,7 +1198,7 @@ static void test_split_gull_fires_one_bullet(void) {
     bw_game.invuln_timer = 255u;
     bw_game.boss_spawned = 1u;
     bw_test_spawn_enemy(BW_ENEMY_SPLIT_GULL, 80, 24);
-    run_frames(36u);
+    run_frames(72u);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) == 1u);
     puts("PASS split gull bullet");
 }
@@ -1152,11 +1216,11 @@ static void test_reef_turret_aims_at_player(void) {
     bw_game.boss_spawned = 1u;
     bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 120, 122);
     bw_test_spawn_enemy(BW_ENEMY_REEF_TURRET, 80, 24);
-    run_frames(50u);
+    run_frames(100u);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) == 1u);
     x0 = sprite_x_of_tile(18u);
     y0 = sprite_y_of_tile(18u);
-    tick_empty();
+    world_tick();
     x1 = sprite_x_of_tile(18u);
     y1 = sprite_y_of_tile(18u);
     assert(x0 != 255u && y0 != 255u && x1 != 255u && y1 != 255u);
@@ -1306,7 +1370,7 @@ static void test_password_cadence_after_stage_clear(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.boss_defeated = 1u;
     bw_game.clear_timer = 1u;
-    tick_empty();
+    world_tick();
     assert(bw_game.scene == BW_SCENE_PASSWORD);
 
     bw_init();
@@ -1314,14 +1378,14 @@ static void test_password_cadence_after_stage_clear(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.boss_defeated = 1u;
     bw_game.clear_timer = 1u;
-    tick_empty();
+    world_tick();
     assert(bw_game.scene == BW_SCENE_STAGE_CLEAR);
 
     bw_game.scene = bw_start_stage(1u);
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.boss_defeated = 1u;
     bw_game.clear_timer = 1u;
-    tick_empty();
+    world_tick();
     assert(bw_game.scene == BW_SCENE_PASSWORD);
 
     bw_init();
@@ -1330,7 +1394,7 @@ static void test_password_cadence_after_stage_clear(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.boss_defeated = 1u;
     bw_game.clear_timer = 1u;
-    tick_empty();
+    world_tick();
     assert(bw_game.scene == BW_SCENE_STAGE_CLEAR);
     puts("PASS password cadence");
 }
@@ -1380,7 +1444,7 @@ static void test_checkpoints_and_continues(void) {
     bw_init();
     bw_game.scene = bw_start_main(BW_DIFFICULTY_CADET);
     enter_play();
-    run_safe_frames(620u);
+    run_safe_frames(1240u);
     assert(bw_game.checkpoint == 1u);
 
     bw_game.scene = BW_SCENE_GAME_OVER;
@@ -1401,7 +1465,7 @@ static void test_checkpoints_and_continues(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
     assert(bw_game.checkpoint == 2u);
     bw_game.scene = BW_SCENE_GAME_OVER;
@@ -1445,7 +1509,7 @@ static void test_mid_stage_minibosses(void) {
         bw_game.next_wave = 2000u;
         bw_game.midboss_spawned = 0u;
         before = bw_count_objects(BW_OBJ_ENEMY);
-        tick_empty();
+        world_tick();
         assert(bw_game.checkpoint == 1u);
         assert(bw_game.midboss_spawned == 1u);
         assert(bw_count_objects(BW_OBJ_ENEMY) > before);
@@ -1458,13 +1522,13 @@ static void test_mid_stage_minibosses(void) {
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 609u;
     bw_game.next_wave = 2000u;
-    tick_empty();
+    world_tick();
     assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_REEF_TURRET) == 1u);
     before = sprite_x_of_tile((uint8_t)(40u + BW_ENEMY_REEF_TURRET));
     run_safe_frames(12u);
     assert(sprite_x_of_tile((uint8_t)(40u + BW_ENEMY_REEF_TURRET)) > before);
     bw_test_spawn_player_shot((int16_t)(sprite_x_of_tile((uint8_t)(40u + BW_ENEMY_REEF_TURRET)) + 4u), (int16_t)(sprite_y_of_tile((uint8_t)(40u + BW_ENEMY_REEF_TURRET)) + 4u), 12u);
-    tick_empty();
+    world_tick();
     assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_REEF_TURRET) == 0u);
 
     bw_init();
@@ -1473,8 +1537,8 @@ static void test_mid_stage_minibosses(void) {
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 609u;
     bw_game.next_wave = 2000u;
-    tick_empty();
-    run_safe_frames(32u);
+    world_tick();
+    run_safe_frames(64u);
     assert(bw_count_objects_of(BW_OBJ_ENEMY_SHOT, 1u) > 0u);
 
     bw_init();
@@ -1483,8 +1547,8 @@ static void test_mid_stage_minibosses(void) {
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 609u;
     bw_game.next_wave = 2000u;
-    tick_empty();
-    run_safe_frames(24u);
+    world_tick();
+    run_safe_frames(48u);
     assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_SIGNAL_WASP) >= 2u);
 
     bw_init();
@@ -1493,8 +1557,8 @@ static void test_mid_stage_minibosses(void) {
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 609u;
     bw_game.next_wave = 2000u;
-    tick_empty();
-    run_safe_frames(32u);
+    world_tick();
+    run_safe_frames(64u);
     assert(bw_count_objects_of(BW_OBJ_HAZARD, 1u) > 0u);
     assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_CORE_EYE) == 1u);
     assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_RIFT_LARVA) >= 2u);
@@ -1511,7 +1575,7 @@ static void test_mid_stage_minibosses(void) {
     assert(bw_game.midboss_spawned == 1u);
     assert(bw_game.stage_timer == 610u);
     enter_play();
-    tick_empty();
+    world_tick();
     assert(bw_count_objects(BW_OBJ_ENEMY) == 0u);
     puts("PASS mid-stage minibosses");
 }
@@ -1530,7 +1594,7 @@ static void test_boss_trial_chains_bosses(void) {
 
     for (stage = 0u; stage < BW_STAGE_COUNT; stage++) {
         enter_play();
-        tick_empty();
+        world_tick();
         assert(bw_game.stage == stage);
         assert(bw_game.boss_trial_stage == stage);
         assert(bw_game.boss_spawned);
@@ -1539,7 +1603,7 @@ static void test_boss_trial_chains_bosses(void) {
         bw_game.invuln_timer = 255u;
         bw_game.boss_defeated = 1u;
         bw_game.clear_timer = 1u;
-        tick_empty();
+        world_tick();
         if (stage + 1u < BW_STAGE_COUNT) {
             assert(bw_game.stage == (uint8_t)(stage + 1u));
             assert(bw_game.boss_trial_stage == (uint8_t)(stage + 1u));
@@ -1563,7 +1627,7 @@ static void test_boss_damage_feedback(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
     assert(bw_count_objects(BW_OBJ_EXPLOSION) == 0u);
     bw_game.last_sfx = BW_SFX_NONE;
@@ -1583,10 +1647,10 @@ static uint16_t setup_mirror_manta_reflection(uint8_t weapon) {
     bw_game.midboss_spawned = 1u;
     bw_game.next_wave = 1300u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
     bw_game.boss_hp = (uint16_t)((bw_game.boss_max_hp * 2u) / 3u - 1u);
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_phase == 1u);
     bw_test_set_object_position(BW_OBJ_BOSS_PART, BW_BOSS_MIRROR_MANTA, 80, 88);
     bw_game.weapon = weapon;
@@ -1630,23 +1694,23 @@ static void test_blackwater_core_escape_scrolls_downward(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
     assert(count_sprite_tiles(65u, 69u) == 4u);
-    run_safe_frames(16u);
+    run_safe_frames(32u);
     assert(bw_count_objects_of(BW_OBJ_HAZARD, 1u) > 0u);
-    run_safe_frames(16u);
+    run_safe_frames(32u);
     assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_RIFT_LARVA) > 0u);
     bw_game.scroll_y = 0u;
     scroll_before = bw_game.scroll_y;
     bw_game.boss_hp = (uint16_t)(bw_game.boss_max_hp / 3u - 1u);
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_phase == 2u);
     assert(bw_current_music_track() == 9u);
     assert(bw_game.scroll_y > scroll_before);
     assert(count_sprite_tiles(65u, 69u) == 1u);
     x_before = sprite_x_of_tile(68u);
-    run_safe_frames(1u);
+    run_safe_frames(2u);
     x_after = sprite_x_of_tile(68u);
     assert(x_after > (uint8_t)(x_before + 1u) || x_after < (uint8_t)(x_before - 1u));
     bw_build_bg(map);
@@ -1664,7 +1728,7 @@ static void test_blackwater_core_shell_nodes_gate_brain(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
     assert(bw_game.boss_phase == 0u);
     hp_before = bw_game.boss_hp;
@@ -1674,14 +1738,14 @@ static void test_blackwater_core_shell_nodes_gate_brain(void) {
         bw_test_spawn_player_shot(80, 35, 1u);
         tick_empty();
     }
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_hp == (uint16_t)(hp_before - 36u));
     assert(bw_game.boss_phase == 0u);
 
     bw_test_set_object_position(BW_OBJ_BOSS_PART, BW_BOSS_BLACKWATER_CORE, 80, 35);
     bw_test_spawn_player_shot(80, 35, 1u);
     tick_empty();
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_hp == (uint16_t)(hp_before - 48u));
     assert(bw_game.boss_phase == 1u);
     puts("PASS blackwater core shell nodes");
@@ -1699,10 +1763,10 @@ static void test_blackwater_core_brain_shields_rotate(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
     bw_game.boss_hp = (uint16_t)((bw_game.boss_max_hp * 2u) / 3u - 1u);
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_phase == 1u);
     bw_game.frame = 0u;
     assert(count_sprite_tiles(21u, 22u) == 2u);
@@ -1714,11 +1778,11 @@ static void test_blackwater_core_brain_shields_rotate(void) {
     hp_before = bw_game.boss_hp;
     bw_game.frame = 31u;
     bw_test_spawn_player_shot(80, 35, 6u);
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_hp == hp_before);
     bw_game.frame = 63u;
     bw_test_spawn_player_shot(80, 35, 6u);
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_hp < hp_before);
 
     bw_init();
@@ -1726,10 +1790,10 @@ static void test_blackwater_core_brain_shields_rotate(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     bw_game.boss_hp = (uint16_t)((bw_game.boss_max_hp * 2u) / 3u - 1u);
-    tick_empty();
-    run_safe_frames(15u);
+    world_tick();
+    run_safe_frames(30u);
     assert(bw_count_objects_of(BW_OBJ_ENEMY_SHOT, 0u) == 2u);
 
     bw_init();
@@ -1737,10 +1801,10 @@ static void test_blackwater_core_brain_shields_rotate(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     bw_game.boss_hp = (uint16_t)((bw_game.boss_max_hp * 2u) / 3u - 1u);
-    tick_empty();
-    run_safe_frames(63u);
+    world_tick();
+    run_safe_frames(126u);
     assert(bw_count_objects_of(BW_OBJ_HAZARD, 1u) == 3u);
 
     bw_init();
@@ -1748,16 +1812,16 @@ static void test_blackwater_core_brain_shields_rotate(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 32, 122);
     bw_game.boss_hp = (uint16_t)((bw_game.boss_max_hp * 2u) / 3u - 1u);
-    tick_empty();
-    run_safe_frames(30u);
+    world_tick();
+    run_safe_frames(60u);
     bw_game.last_input_mask = 0x08u;
-    tick_empty();
+    world_tick();
     assert(bw_count_objects_of(BW_OBJ_ENEMY_SHOT, 1u) == 1u);
     shot_x0 = sprite_x_of_tile(19u);
-    run_safe_frames(1u);
+    run_safe_frames(2u);
     shot_x1 = sprite_x_of_tile(19u);
     assert(shot_x1 < shot_x0);
 
@@ -1766,16 +1830,16 @@ static void test_blackwater_core_brain_shields_rotate(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 128, 122);
     bw_game.boss_hp = (uint16_t)((bw_game.boss_max_hp * 2u) / 3u - 1u);
-    tick_empty();
-    run_safe_frames(30u);
+    world_tick();
+    run_safe_frames(60u);
     bw_game.last_input_mask = 0x04u;
-    tick_empty();
+    world_tick();
     assert(bw_count_objects_of(BW_OBJ_ENEMY_SHOT, 1u) == 1u);
     shot_x0 = sprite_x_of_tile(19u);
-    run_safe_frames(1u);
+    run_safe_frames(2u);
     shot_x1 = sprite_x_of_tile(19u);
     assert(shot_x1 > shot_x0);
     puts("PASS blackwater core brain shields");
@@ -1797,9 +1861,9 @@ static void test_laser_warnings_and_boss_mechanics(void) {
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 189u;
     bw_game.next_wave = 190u;
-    tick_empty();
+    world_tick();
     assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_CORE_EYE) >= 2u);
-    run_frames(34u);
+    run_frames(68u);
     assert(bw_count_objects(BW_OBJ_HAZARD) > 0u);
 
     bw_init();
@@ -1809,7 +1873,7 @@ static void test_laser_warnings_and_boss_mechanics(void) {
     bw_game.stage_timer = 1130u;
     bw_game.last_sfx = BW_SFX_NONE;
     scroll_before = bw_game.scroll_y;
-    tick_empty();
+    world_tick();
     assert(bw_game.scroll_y == scroll_before);
     assert(bw_game.last_sfx == BW_SFX_WARNING);
 
@@ -1818,10 +1882,10 @@ static void test_laser_warnings_and_boss_mechanics(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
     bw_game.boss_hp = (uint16_t)((bw_game.boss_max_hp * 2u) / 3u - 1u);
-    run_safe_frames(32u);
+    run_safe_frames(64u);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) > 0u);
     boss_x = sprite_x_of_tile(63u);
     assert((uint8_t)(sprite_x_of_tile(18u) + 10u) < boss_x || sprite_x_of_tile(18u) > (uint8_t)(boss_x + 10u));
@@ -1831,9 +1895,9 @@ static void test_laser_warnings_and_boss_mechanics(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
-    run_safe_frames(8u);
+    run_safe_frames(16u);
     assert(bw_game.boss_phase == 0u);
     assert(bw_count_objects_of(BW_OBJ_HAZARD, 1u) > 0u);
 
@@ -1842,11 +1906,11 @@ static void test_laser_warnings_and_boss_mechanics(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
     bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 32, 122);
     bw_game.boss_hp = (uint16_t)(bw_game.boss_max_hp / 2u);
-    run_safe_frames(32u);
+    run_safe_frames(64u);
     assert(bw_game.boss_phase == 1u);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) > 0u);
     lockjaw_x = sprite_x_of_tile(63u);
@@ -1859,11 +1923,11 @@ static void test_laser_warnings_and_boss_mechanics(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
     bw_game.boss_hp = (uint16_t)(bw_game.boss_max_hp / 4u);
     y_before = bw_player_y_px();
-    run_frames(6u);
+    run_frames(12u);
     assert(bw_player_y_px() < y_before);
 
     bw_init();
@@ -1871,24 +1935,24 @@ static void test_laser_warnings_and_boss_mechanics(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
     bw_game.boss_hp = (uint16_t)((bw_game.boss_max_hp * 2u) / 3u - 1u);
     enemy_count = bw_count_objects(BW_OBJ_ENEMY);
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_guard == 4u);
     assert(bw_count_objects(BW_OBJ_ENEMY) >= (uint8_t)(enemy_count + 4u));
     bw_test_set_object_position(BW_OBJ_BOSS_PART, BW_BOSS_CINDER_TREAD, 80, 80);
     hp_before = bw_game.boss_hp;
     bw_test_spawn_player_shot(80, 80, 10u);
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_hp == hp_before);
-    run_safe_frames(340u);
+    run_safe_frames(680u);
     assert(bw_game.boss_guard == 0u);
     bw_test_set_object_position(BW_OBJ_BOSS_PART, BW_BOSS_CINDER_TREAD, 80, 80);
     hp_before = bw_game.boss_hp;
     bw_test_spawn_player_shot(80, 80, 10u);
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_hp < hp_before);
     bw_game.boss_hp = (uint16_t)(bw_game.boss_max_hp / 4u);
     for (i = 0u; i < 96u && bw_count_objects(BW_OBJ_HAZARD) == 0u; i++) run_safe_frames(1u);
@@ -1900,15 +1964,15 @@ static void test_laser_warnings_and_boss_mechanics(void) {
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
     bw_game.stage_timer = 1219u;
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_spawned);
     bw_game.boss_hp = (uint16_t)((bw_game.boss_max_hp * 2u) / 3u - 1u);
-    tick_empty();
+    world_tick();
     assert(bw_game.boss_phase == 1u);
     assert(bw_count_objects(BW_OBJ_BOSS_PART) == 1u);
     assert(bw_count_objects_of(BW_OBJ_HAZARD, 0u) >= 2u);
     bw_game.boss_hp = (uint16_t)(bw_game.boss_max_hp / 4u);
-    run_frames(64u);
+    run_frames(128u);
     assert(bw_game.boss_phase == 2u);
     assert(bw_count_objects_of(BW_OBJ_HAZARD, 1u) > 0u);
     puts("PASS laser warnings and boss mechanics");
@@ -1918,6 +1982,8 @@ int main(void) {
     test_static_content();
     test_start_modes_and_terrain();
     test_stage_motion_direction();
+    test_stage_timer_advances_every_other_frame();
+    test_player_input_responds_on_gated_off_frame();
     test_player_shots_open_terrain();
     test_ash_flats_tank_wrecks_scroll_downward();
     test_hidden_terrain_pickups();

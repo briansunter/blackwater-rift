@@ -13,8 +13,8 @@
 #define BW_MID_STAGE_CHECKPOINT 610u
 #define BW_BOSS_WARNING_FRAMES 90u
 #define BW_CHAIN_TIME 90u
-#define BW_PLAYER_BASE_SPEED BW_FIX(3)
-#define BW_PLAYER_SPEED_STEP ((BW_FIX(1) * 3) / 4)
+#define BW_PLAYER_BASE_SPEED ((BW_FIX(1) * 5) / 2)
+#define BW_PLAYER_SPEED_STEP ((BW_FIX(1) * 1) / 2)
 #define BW_PLAYER_ACCEL ((BW_FIX(1) * 3) / 2)
 #define BW_TERRAIN_OPEN_MAX 12u
 #define BW_HAZARD_WARNING 0u
@@ -210,7 +210,7 @@ void move_downscreen_object(BWPosition *p, BWVelocity *v) {
 }
 
 static void advance_stage_scroll(void) {
-    if (bw_game.scroll_y >= 2u) bw_game.scroll_y -= 2u;
+    if (bw_game.scroll_y >= 1u) bw_game.scroll_y -= 1u;
     else bw_game.scroll_y = 0u;
 }
 
@@ -1267,7 +1267,6 @@ static void update_stage_flow(void) {
 static uint8_t update_play(uint8_t mask) {
     bw_game.pending_scene = BW_SCENE_PLAY;
     bw_game.frame++;
-    bw_game.stage_timer++;
     if (edge_pressed(mask, 0x40u)) return BW_SCENE_PAUSE;
     if (bw_game.invuln_timer) bw_game.invuln_timer--;
     if (bw_game.respawn_timer) {
@@ -1278,11 +1277,16 @@ static uint8_t update_play(uint8_t mask) {
         bw_game.chain_timer--;
         if (bw_game.chain_timer == 0u) bw_game.chain_count = 0u;
     }
-    if (!bw_game.boss_spawned && bw_game.stage_timer < (uint16_t)(BW_NORMAL_STAGE_END - BW_BOSS_WARNING_FRAMES)) advance_stage_scroll();
     update_player(mask);
-    update_objects();
+    /* World tick runs at half rate so scroll, enemies, and waves feel paced
+     * while player input stays responsive at full frame rate. */
+    if ((bw_game.frame & 1u) == 0u) {
+        bw_game.stage_timer++;
+        if (!bw_game.boss_spawned && bw_game.stage_timer < (uint16_t)(BW_NORMAL_STAGE_END - BW_BOSS_WARNING_FRAMES)) advance_stage_scroll();
+        update_objects();
+        update_stage_flow();
+    }
     resolve_collisions();
-    update_stage_flow();
     return bw_game.pending_scene;
 }
 
