@@ -211,11 +211,11 @@ static const char *menu_label(uint8_t index) {
     practice = (uint8_t)(bw_game.practice_unlocked || bw_game.highest_stage >= 2u);
     password_index = practice ? 2u : 1u;
     boss_index = (uint8_t)(password_index + 1u);
-    if (index == 0u) return "G";
-    if (practice && index == 1u) return "P";
-    if (index == password_index) return "PW";
-    if (bw_game.boss_trial_unlocked && index == boss_index) return "B";
-    return "O";
+    if (index == 0u) return "GAME";
+    if (practice && index == 1u) return "PRACTICE";
+    if (index == password_index) return "PASSWORD";
+    if (bw_game.boss_trial_unlocked && index == boss_index) return "BOSS";
+    return "OPTIONS";
 }
 
 static void draw_marker(uint8_t y, uint8_t enabled) {
@@ -287,7 +287,7 @@ static void render_splash(void) {
 }
 
 static void render_title(void) {
-    static uint8_t title_tick = 0u;
+    static uint16_t title_tick = 0u;
     static const uint8_t blackwater_off[10] = {
         LOGO_B, LOGO_L, LOGO_A, LOGO_C, LOGO_K, LOGO_W, LOGO_A, LOGO_T, LOGO_E, LOGO_R
     };
@@ -295,7 +295,11 @@ static void render_title(void) {
     uint8_t i;
     uint8_t choices;
     uint8_t practice;
-    int8_t bob;
+    uint16_t sweep_phase;
+    uint16_t sweep_step;
+    uint8_t ship_x;
+    uint8_t ship_y;
+    uint8_t fire_phase;
 
     if (ui_last_scene != BW_SCENE_TITLE) {
         BGP_REG = BGP_NORMAL;
@@ -326,11 +330,29 @@ static void render_title(void) {
         set_bkg_tiles(0u, 15u, BW_SCREEN_TILES_W, 1u, bg_map);
     }
 
-    bob = bw_bob_table[title_tick & 0x0Fu];
+    /* Slow horizontal sweep: 256 frames each direction = ~8.5 s round trip. */
+    sweep_phase = (uint16_t)(title_tick & 0x01FFu);
+    sweep_step = (sweep_phase < 256u) ? sweep_phase : (uint16_t)(511u - sweep_phase);
+    ship_x = (uint8_t)(8u + (sweep_step >> 1));
+    ship_y = 56u;
+
     place_ship_sprite(
-        (uint8_t)(132u + DEVICE_SPRITE_PX_OFFSET_X),
-        (uint8_t)(72u + bob + DEVICE_SPRITE_PX_OFFSET_Y));
-    for (i = 4u; i < 40u; i++) hide_sprite(i);
+        (uint8_t)(ship_x + DEVICE_SPRITE_PX_OFFSET_X),
+        (uint8_t)(ship_y + DEVICE_SPRITE_PX_OFFSET_Y));
+
+    /* Periodic shot: bullet visible for 30 frames out of every 90, traveling upward. */
+    fire_phase = (uint8_t)(title_tick % 90u);
+    if (fire_phase < 30u) {
+        uint8_t by = (uint8_t)(ship_y - 4u - fire_phase);
+        set_sprite_tile(4u, (uint8_t)(SPRITE_BASE + 12u));
+        set_sprite_prop(4u, 0u);
+        move_sprite(4u,
+            (uint8_t)(ship_x + 4u + DEVICE_SPRITE_PX_OFFSET_X),
+            (uint8_t)(by + DEVICE_SPRITE_PX_OFFSET_Y));
+    } else {
+        hide_sprite(4u);
+    }
+    for (i = 5u; i < 40u; i++) hide_sprite(i);
 
     title_tick++;
 }
