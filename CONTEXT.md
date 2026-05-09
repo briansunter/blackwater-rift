@@ -8,3 +8,35 @@ The vocabulary that designer, coder, and player share. If a term is here, prefer
 - **SRAM autosave** — web-shell-only convenience. Persists cartridge SRAM to `localStorage` between sessions. Must never hold progression a password cannot express.
 - **Progression** — anything that survives across runs. Currently expressible only as a password. Adding new progression means extending the password schema, not silently growing SRAM.
 - **Run state** — the soft state inside a stage (scroll position, current lives, weapon power *during* play). May live in SRAM as a convenience. Not progression.
+
+## Screen regions
+
+- **HUD** — the top 16 pixels (2 tiles tall), pinned. Drawn on the GB window layer; the LCD STAT interrupt at line 16 hides the window so the play area shows below. Shows lives, weapon power, speed, score. See ADR-0004.
+- **Play area** — lines 16–143. The scrolling BG layer; everything gameplay-relevant happens here. Scrolls vertically via `SCY_REG`.
+
+## Object lifecycle
+
+- **Pool** — the fixed 64-slot buffer (`bw_pool[]`) holding all live objects: player, pod, shots, enemies, pickups, explosions, boss parts, hazards. One pool, all types.
+- **Handle** (`BWHandle`) — a packed `{slot, generation}` pair. The way one piece of code refers to a pool object owned elsewhere. A handle whose generation no longer matches the slot is silently treated as null. See ADR-0003.
+_Avoid_: "object id", "entity ref", "slot index" (the last is a strictly internal pool concept).
+
+## Code surfaces
+
+- **Game logic** — `src-rom/game-logic.c` and `src-rom/password.c`. Portable C99. Compiles for both the GB ROM and the host test harness. See ADR-0002.
+- **Rendering** — `src-rom/main.c`. The only file that touches GBDK headers, VRAM, OAM, or hardware registers. Calls into game logic via a narrow `bw_*` surface.
+- **Tile assets** — `src-rom/assets.c`, hand-authored hex via `TILE2`/`TILE8` macros, parked in ROM bank 3. No PNG pipeline. See ADR-0005.
+- **Web shell** — `src-web/`. Loads the ROM into a browser-side emulator and persists SRAM to `localStorage`.
+
+## Example dialogue
+
+> **Designer:** "Stage 6 wants Rift Larvae spawning continuously from black pools. How many can be alive at once?"
+> **Coder:** "The **pool** is 64 slots shared across everything. After accounting for player, pod, shots, boss parts, and pickups, you get maybe 12–15 larvae before we starve other spawns. If you want a hard reservation we'd carve it out explicitly."
+> **Designer:** "OK. And if I add a 'medals collected' counter to the **HUD**?"
+> **Coder:** "Free — the HUD lives on the window layer, no sprite cost. Just don't overflow the 20-tile width."
+> **Designer:** "And it carries across runs?"
+> **Coder:** "Then it's **progression**, which means it has to round-trip through the **password**. Either we extend the schema or it's a per-run counter only."
+
+## Flagged ambiguities
+
+- "save" was used loosely to mean both **Password** and **SRAM autosave** — resolved: only the **Password** is canonical save (ADR-0001).
+- "screen" / "scene" — **scene** is the BWScene enum (title, play, pause, etc.); **screen** is the 160×144 LCD itself. Don't conflate.
