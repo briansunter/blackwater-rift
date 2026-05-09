@@ -6,7 +6,7 @@ ROM := dist/$(PROJECT).gb
 WEB_ROM := public/roms/$(PROJECT).gb
 SRC := src-rom/main.c src-rom/game-logic.c src-rom/password.c src-rom/assets.c
 
-LCCFLAGS := -Wf--opt-code-size -Wm-ynBLACKWATER -Wm-yt0x03 -Wm-yo4 -Wm-ya1
+LCCFLAGS := -Wf--max-allocs-per-node200000 -Wm-ynBLACKWATER -Wm-yt0x03 -Wm-yo4 -Wm-ya1
 
 HOST_CC ?= cc
 HOST_CFLAGS := -std=c99 -Wall -Wextra -Wno-unused-parameter -O0 -g -Isrc-rom

@@ -200,9 +200,9 @@ static void test_stage_motion_direction(void) {
     scroll2 = bw_game.scroll_y;
     tick_empty();
     scroll3 = bw_game.scroll_y;
-    assert((uint16_t)(scroll1 + 1u) == scroll0);
-    assert((uint16_t)(scroll2 + 1u) == scroll1);
-    assert((uint16_t)(scroll3 + 1u) == scroll2);
+    assert((uint16_t)(scroll1 + 2u) == scroll0);
+    assert((uint16_t)(scroll2 + 2u) == scroll1);
+    assert((uint16_t)(scroll3 + 2u) == scroll2);
 
     bw_start_stage(0u);
     bw_game.scene = BW_SCENE_PLAY;
@@ -778,7 +778,7 @@ static void test_player_death_spawns_explosion_and_respawns(void) {
     enter_play();
 
     bw_game.invuln_timer = 0u;
-    bw_game.scroll_y = 39u;
+    bw_game.scroll_y = 40u;
     bw_game.weapon_power = 3u;
     bw_game.speed_level = 2u;
     bw_test_spawn_enemy_shot(32, 32, 0u);

@@ -257,6 +257,7 @@ uint8_t bw_count_objects_of(uint8_t type, uint8_t subtype) BW_BANKED;
 uint8_t bw_collect_sprites(BWSpriteEntry *out, uint8_t max_count) BW_BANKED;
 void bw_build_bg(uint8_t *out_20x18) BW_BANKED;
 void bw_build_scrolled_bg(uint8_t *out_20x19) BW_BANKED;
+void bw_build_bg_row(uint8_t *out_20, uint16_t row) BW_BANKED;
 void bw_format_hud(char *out_20_chars) BW_BANKED;
 void bw_format_score_6(char *out_6_chars, uint32_t value) BW_BANKED;
 void bw_make_password(char *out_password) BW_PASSWORD_BANKED;

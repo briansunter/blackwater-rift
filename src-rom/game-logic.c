@@ -14,9 +14,9 @@
 #define BW_BOSS_WARNING_FRAMES 90u
 #define BW_STAGE_SCROLL_START 1536u
 #define BW_CHAIN_TIME 90u
-#define BW_PLAYER_BASE_SPEED BW_FIX(2)
+#define BW_PLAYER_BASE_SPEED BW_FIX(3)
 #define BW_PLAYER_SPEED_STEP ((BW_FIX(1) * 3) / 4)
-#define BW_PLAYER_ACCEL BW_FIX(1)
+#define BW_PLAYER_ACCEL ((BW_FIX(1) * 3) / 2)
 #define BW_FLAG_PIERCING 0x01u
 #define BW_FLAG_HEAVY 0x02u
 #define BW_FLAG_LASER 0x04u
@@ -240,7 +240,8 @@ static void move_downscreen_object(BWPosition *p, BWVelocity *v) {
 }
 
 static void advance_stage_scroll(void) {
-    if (bw_game.scroll_y) bw_game.scroll_y--;
+    if (bw_game.scroll_y >= 2u) bw_game.scroll_y -= 2u;
+    else bw_game.scroll_y = 0u;
 }
 
 static uint16_t scroll_for_stage_timer(uint16_t timer) {
@@ -1277,6 +1278,10 @@ static void update_objects(void) {
     }
 }
 
+static uint8_t hostile_idx[BW_POOL_CAP];
+static uint8_t shot_idx[BW_POOL_CAP];
+static uint8_t target_idx[BW_POOL_CAP];
+
 static void resolve_collisions(void) {
     int16_t px;
     int16_t py;
@@ -1284,9 +1289,39 @@ static void resolve_collisions(void) {
     uint8_t ph;
     uint8_t i;
     uint8_t j;
+    uint8_t k;
+    uint8_t hostile_count = 0u;
+    uint8_t shot_count = 0u;
+    uint8_t target_count = 0u;
+
+    for (i = 0u; i < BW_POOL_CAP; i++) {
+        BWObject *o;
+        if (!bw_pool_alive[i]) continue;
+        o = &bw_pool[i].obj;
+        switch (o->type) {
+            case BW_OBJ_PLAYER_SHOT:
+                shot_idx[shot_count++] = i;
+                break;
+            case BW_OBJ_ENEMY:
+            case BW_OBJ_BOSS_PART:
+                target_idx[target_count++] = i;
+                hostile_idx[hostile_count++] = i;
+                break;
+            case BW_OBJ_ENEMY_SHOT:
+            case BW_OBJ_PICKUP:
+                hostile_idx[hostile_count++] = i;
+                break;
+            case BW_OBJ_HAZARD:
+                if (o->subtype == BW_HAZARD_ACTIVE) hostile_idx[hostile_count++] = i;
+                break;
+            default:
+                break;
+        }
+    }
 
     if (entity_rect(bw_game.player, &px, &py, &pw, &ph) && !bw_game.player_dead) {
-        for (i = 0u; i < BW_POOL_CAP; i++) {
+        for (k = 0u; k < hostile_count; k++) {
+            i = hostile_idx[k];
             if (!bw_pool_alive[i]) continue;
             {
                 BWObject *o = &bw_pool[i].obj;
@@ -1295,8 +1330,6 @@ static void resolve_collisions(void) {
                 int16_t ey;
                 uint8_t ew;
                 uint8_t eheight;
-                if (o->type != BW_OBJ_ENEMY && o->type != BW_OBJ_ENEMY_SHOT && o->type != BW_OBJ_BOSS_PART && o->type != BW_OBJ_PICKUP && o->type != BW_OBJ_HAZARD) continue;
-                if (o->type == BW_OBJ_HAZARD && o->subtype != BW_HAZARD_ACTIVE) continue;
                 if (!entity_rect(eh, &ex, &ey, &ew, &eheight)) continue;
                 if (!rect_hit(px, py, pw, ph, ex, ey, ew, eheight)) continue;
                 if (o->type == BW_OBJ_PICKUP) {
@@ -1310,7 +1343,8 @@ static void resolve_collisions(void) {
         }
     }
 
-    for (i = 0u; i < BW_POOL_CAP; i++) {
+    for (k = 0u; k < shot_count; k++) {
+        i = shot_idx[k];
         if (!bw_pool_alive[i]) continue;
         {
             BWObject *shot = &bw_pool[i].obj;
@@ -1319,22 +1353,21 @@ static void resolve_collisions(void) {
             int16_t sy;
             uint8_t sw;
             uint8_t sh;
-            if (shot->type != BW_OBJ_PLAYER_SHOT) continue;
             if (!entity_rect(sh_h, &sx, &sy, &sw, &sh)) continue;
             if (shot_open_terrain(sx, sy, sw, sh)) {
                 if (!(shot->flags & BW_FLAG_PIERCING)) bw_pool_despawn(sh_h);
                 continue;
             }
-            for (j = 0u; j < BW_POOL_CAP; j++) {
-                if (!bw_pool_alive[j]) continue;
+            for (j = 0u; j < target_count; j++) {
+                uint8_t ti = target_idx[j];
+                if (!bw_pool_alive[ti]) continue;
                 {
-                    BWObject *target = &bw_pool[j].obj;
-                    BWHandle th = BW_MAKE_HANDLE(j, bw_pool_gen[j]);
+                    BWObject *target = &bw_pool[ti].obj;
+                    BWHandle th = BW_MAKE_HANDLE(ti, bw_pool_gen[ti]);
                     int16_t tx;
                     int16_t ty;
                     uint8_t tw;
                     uint8_t theight;
-                    if (target->type != BW_OBJ_ENEMY && target->type != BW_OBJ_BOSS_PART) continue;
                     if (!entity_rect(th, &tx, &ty, &tw, &theight)) continue;
                     if (!rect_hit(sx, sy, sw, sh, tx, ty, tw, theight)) continue;
                     if (target->type == BW_OBJ_ENEMY &&
@@ -1853,6 +1886,14 @@ static void build_bg_rows(uint8_t *out, uint8_t rows) {
 
 void bw_build_scrolled_bg(uint8_t *out_20x19) BW_BANKED {
     build_bg_rows(out_20x19, (uint8_t)(BW_SCREEN_TILES_H + 1u));
+}
+
+void bw_build_bg_row(uint8_t *out_20, uint16_t row) BW_BANKED {
+    uint8_t x;
+    if (out_20 == 0) return;
+    for (x = 0u; x < BW_SCREEN_TILES_W; x++) {
+        out_20[x] = stage_tile_at(bw_game.stage, x, row);
+    }
 }
 
 #ifndef __SDCC

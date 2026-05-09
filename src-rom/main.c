@@ -20,6 +20,7 @@ static uint8_t play_bg_scene = 0xffu;
 static uint8_t play_bg_boss = 0xffu;
 static uint8_t play_bg_terrain = 0xffu;
 static uint8_t play_bg_scroll_tile = 0xffu;
+static uint8_t play_last_sprite_count = 0u;
 static uint8_t ui_last_scene = 0xffu;
 static uint8_t ui_last_choice = 0xffu;
 static uint8_t ui_last_option = 0xffu;
@@ -245,13 +246,17 @@ static void render_play(void) {
                          play_bg_boss != boss_state ||
                          play_bg_terrain != bw_game.terrain_version);
     if (bg_reset || play_bg_scroll_tile != scroll_tile) {
-        bw_build_scrolled_bg(bg_map);
-        if (bg_reset || (uint8_t)(play_bg_scroll_tile - scroll_tile) > 1u) {
+        uint8_t scroll_delta = (uint8_t)(play_bg_scroll_tile - scroll_tile);
+        if (bg_reset || boss_state || scroll_delta > 1u) {
+            bw_build_scrolled_bg(bg_map);
             for (i = BW_HUD_TILES_H; i < PLAY_BG_TILES_H; i++) {
                 set_bkg_tiles(0u, (uint8_t)((scroll_tile + i) & 31u), BW_SCREEN_TILES_W, 1u, &bg_map[(uint16_t)i * BW_SCREEN_TILES_W]);
             }
         } else {
-            set_bkg_tiles(0u, (uint8_t)((scroll_tile + BW_HUD_TILES_H) & 31u), BW_SCREEN_TILES_W, 1u, &bg_map[BW_HUD_TILES_H * BW_SCREEN_TILES_W]);
+            uint16_t new_row = (uint16_t)(bw_game.scroll_y >> 3);
+            uint8_t *row_buf = &bg_map[BW_HUD_TILES_H * BW_SCREEN_TILES_W];
+            bw_build_bg_row(row_buf, new_row);
+            set_bkg_tiles(0u, (uint8_t)((scroll_tile + BW_HUD_TILES_H) & 31u), BW_SCREEN_TILES_W, 1u, row_buf);
         }
         play_bg_stage = bw_game.stage;
         play_bg_scene = bw_game.scene;
@@ -276,7 +281,8 @@ static void render_play(void) {
         set_sprite_prop(i, sprite_entries[i].flags);
         move_sprite(i, (uint8_t)(sprite_entries[i].x + DEVICE_SPRITE_PX_OFFSET_X), (uint8_t)(sprite_entries[i].y + DEVICE_SPRITE_PX_OFFSET_Y));
     }
-    for (; i < 40u; i++) hide_sprite(i);
+    for (; i < play_last_sprite_count; i++) hide_sprite(i);
+    play_last_sprite_count = count;
 }
 
 static void render_pause(void) {
@@ -360,6 +366,7 @@ static void render_frame(void) {
     if (ui_scene) {
         uint8_t i;
         for (i = 0u; i < 40u; i++) hide_sprite(i);
+        play_last_sprite_count = 0u;
     }
 
     if (bw_game.scene == BW_SCENE_TITLE) render_title();

@@ -31,20 +31,25 @@ export function detectVerticalTearFrame(current, previous, width, height) {
     }
     if (shift >= -2 && shift <= 2 && score < steadyScore) steadyScore = score;
   }
-  return Math.abs(bestShift) > 3 && bestScore < 0.35 && (steadyScore - bestScore) > 0.18;
+  return Math.abs(bestShift) > 6 && bestScore < 0.35 && (steadyScore - bestScore) > 0.30;
+}
+
+function packRgba(r, g, b) {
+  return ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
 }
 
 export function createCanvasScreen(canvas) {
   const context = canvas.getContext("2d");
   const pocketFrame = context.createImageData(canvas.width, canvas.height);
+  const targetView = new Uint32Array(pocketFrame.data.buffer);
   let previousFrame = null;
   let droppedLastFrame = false;
-  const pocketPalette = [
-    [248, 248, 240],
-    [184, 184, 176],
-    [104, 104, 96],
-    [24, 24, 22]
-  ];
+  const pocketPalette32 = new Uint32Array([
+    packRgba(248, 248, 240),
+    packRgba(184, 184, 176),
+    packRgba(104, 104, 96),
+    packRgba(24, 24, 22)
+  ]);
   context.imageSmoothingEnabled = false;
 
   return {
@@ -55,15 +60,16 @@ export function createCanvasScreen(canvas) {
         return;
       }
       droppedLastFrame = false;
-      const target = pocketFrame.data;
-      for (let i = 0; i < source.length; i += 4) {
-        const luma = (source[i] * 77 + source[i + 1] * 150 + source[i + 2] * 29) >> 8;
+      const sourceView = new Uint32Array(source.buffer, source.byteOffset, source.length >>> 2);
+      const len = sourceView.length;
+      for (let i = 0; i < len; i++) {
+        const px = sourceView[i];
+        const r = px & 0xff;
+        const g = (px >>> 8) & 0xff;
+        const b = (px >>> 16) & 0xff;
+        const luma = (r * 77 + g * 150 + b * 29) >>> 8;
         const shade = luma > 218 ? 0 : luma > 146 ? 1 : luma > 72 ? 2 : 3;
-        const color = pocketPalette[shade];
-        target[i] = color[0];
-        target[i + 1] = color[1];
-        target[i + 2] = color[2];
-        target[i + 3] = source[i + 3];
+        targetView[i] = pocketPalette32[shade];
       }
       previousFrame = new Uint8ClampedArray(source);
       context.putImageData(pocketFrame, 0, 0);
