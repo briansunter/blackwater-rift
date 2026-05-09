@@ -2,41 +2,23 @@
 #include <string.h>
 
 #include "game-logic.h"
+#include "game-logic-internal.h"
 
 #define BW_TILE_PX 8u
 #define BW_PLAY_TOP 16u
 #define BW_PLAYER_MIN_X 8
 #define BW_PLAYER_MAX_X 144
-#define BW_PLAYER_MIN_Y 24
 #define BW_PLAYER_MAX_Y 132
 #define BW_NORMAL_STAGE_END 1220u
 #define BW_MID_STAGE_CHECKPOINT 610u
 #define BW_BOSS_WARNING_FRAMES 90u
-#define BW_STAGE_SCROLL_START 1536u
 #define BW_CHAIN_TIME 90u
 #define BW_PLAYER_BASE_SPEED BW_FIX(3)
 #define BW_PLAYER_SPEED_STEP ((BW_FIX(1) * 3) / 4)
 #define BW_PLAYER_ACCEL ((BW_FIX(1) * 3) / 2)
-#define BW_FLAG_PIERCING 0x01u
-#define BW_FLAG_HEAVY 0x02u
-#define BW_FLAG_LASER 0x04u
-#define BW_FLAG_MINE 0x08u
-#define BW_FLAG_BOSS 0x10u
-#define BW_FLAG_BLOCKABLE 0x20u
-#define BW_FLAG_MINIBOSS 0x40u
 #define BW_TERRAIN_OPEN_MAX 12u
 #define BW_HAZARD_WARNING 0u
 #define BW_HAZARD_ACTIVE 1u
-
-typedef struct BWPosition {
-    int32_t x;
-    int32_t y;
-} BWPosition;
-
-typedef struct BWVelocity {
-    int16_t x;
-    int16_t y;
-} BWVelocity;
 
 typedef struct BWCollider {
     int8_t ox;
@@ -44,16 +26,6 @@ typedef struct BWCollider {
     uint8_t w;
     uint8_t h;
 } BWCollider;
-
-typedef struct BWObject {
-    uint8_t type;
-    uint8_t subtype;
-    uint8_t state;
-    uint8_t flags;
-    int16_t hp;
-    uint16_t timer;
-    uint8_t cooldown;
-} BWObject;
 
 typedef struct BWRender {
     uint8_t tile;
@@ -133,15 +105,13 @@ static const uint16_t score_places[5] = {
     10000u, 1000u, 100u, 10u, 1u
 };
 
-static void enter_password_scene(uint8_t entry_mode);
-static void enter_practice_select(void);
-static void update_stage_select(uint8_t mask);
-static void update_password(uint8_t mask);
+static uint8_t enter_password_scene(uint8_t entry_mode);
+static uint8_t enter_practice_select(void);
+static uint8_t update_stage_select(uint8_t mask);
+static uint8_t update_password(uint8_t mask);
 static void set_sfx(uint8_t sfx);
 static void spawn_pickup(uint8_t pickup, int16_t x, int16_t y);
-static BWHandle spawn_enemy(uint8_t type, int16_t x, int16_t y, int8_t pattern);
-static void fire_enemy_shot(int16_t x, int16_t y, int16_t vx, int16_t vy, uint8_t heavy);
-static void start_boss_trial_stage(uint8_t stage);
+static uint8_t start_boss_trial_stage(uint8_t stage);
 static void detonate_bomb(void);
 
 static uint8_t edge_pressed(uint8_t mask, uint8_t bit) {
@@ -211,7 +181,7 @@ static uint8_t difficulty_continues(uint8_t difficulty) {
     return difficulty_lives(difficulty);
 }
 
-static int16_t difficulty_bullet_speed(void) {
+int16_t difficulty_bullet_speed(void) {
     if (bw_game.difficulty == BW_DIFFICULTY_CADET) return BW_FIX(1);
     if (bw_game.difficulty == BW_DIFFICULTY_ACE) return (int16_t)(BW_FIX(2) + BW_FIX(1) / 2);
     return BW_FIX(2);
@@ -234,7 +204,7 @@ static uint8_t tile_hazard(uint8_t tile) {
         tile == BW_TILE_BLACK_POOL);
 }
 
-static void move_downscreen_object(BWPosition *p, BWVelocity *v) {
+void move_downscreen_object(BWPosition *p, BWVelocity *v) {
     p->x += v->x;
     p->y += v->y;
 }
@@ -279,51 +249,69 @@ static void open_terrain(uint8_t stage, uint8_t x, uint16_t row) {
     bw_game.terrain_version++;
 }
 
-static uint8_t stage_base_tile_at(uint8_t stage, uint8_t x, uint16_t row) {
-    uint8_t band;
-    uint8_t wobble;
-    if (x == 0u || x == 19u) return BW_TILE_WALL;
-    band = (uint8_t)(row & 31u);
-    wobble = (uint8_t)((row + (uint16_t)(x * 3u)) & 15u);
+static uint8_t stage_0_tile_at(uint8_t x, uint16_t row) {
+    uint8_t band = (uint8_t)(row & 31u);
+    if ((x < 4u || x > 15u) && band < 22u) return BW_TILE_WALL;
+    if ((x == 5u || x == 14u) && (band == 10u || band == 11u)) return BW_TILE_TURRET_MOUNT;
+    if ((x == 9u || x == 10u) && band == 18u) return BW_TILE_HAZARD;
+    if ((x == 7u || x == 12u) && band == 26u) return BW_TILE_DESTRUCTIBLE;
+    return BW_TILE_WATER;
+}
 
-    if (stage == 0u) {
-        if ((x < 4u || x > 15u) && (band < 22u)) return BW_TILE_WALL;
-        if ((x == 5u || x == 14u) && (band == 10u || band == 11u)) return BW_TILE_TURRET_MOUNT;
-        if ((x == 9u || x == 10u) && band == 18u) return BW_TILE_HAZARD;
-        if ((x == 7u || x == 12u) && band == 26u) return BW_TILE_DESTRUCTIBLE;
-        return BW_TILE_WATER;
-    }
-    if (stage == 1u) {
-        if ((x == 6u || x == 13u) && band == 22u) return BW_TILE_DESTRUCTIBLE;
-        if ((wobble < 2u) || ((x == 3u || x == 16u) && band > 10u)) return BW_TILE_CRYSTAL;
-        if ((x == 8u || x == 11u) && (band == 6u || band == 7u)) return BW_TILE_HAZARD;
-        return BW_TILE_GROUND;
-    }
-    if (stage == 2u) {
-        if ((x < 3u || x > 16u) || ((row / 12u) & 1u && (x == 8u || x == 11u))) return BW_TILE_WALL;
-        if ((x == 9u || x == 10u) && band == 14u) return BW_TILE_GATE;
-        if ((x == 6u || x == 13u) && band == 24u) return BW_TILE_DESTRUCTIBLE;
-        if ((x == 4u || x == 15u) && (band == 20u || band == 21u)) return BW_TILE_TURRET_MOUNT;
-        return BW_TILE_WATER;
-    }
-    if (stage == 3u) {
-        if ((x < 2u || x > 17u) && band < 25u) return BW_TILE_WALL;
-        if (((row + x) & 15u) == 0u) return BW_TILE_VENT_WARN;
-        if ((x == 6u || x == 13u) && band == 9u) return BW_TILE_WALL;
-        return BW_TILE_GROUND;
-    }
-    if (stage == 4u) {
-        if ((x == 2u || x == 17u) && band < 28u) return BW_TILE_WALL;
-        if (((row + (uint16_t)(x * 5u)) & 31u) == 8u) return BW_TILE_BLACK_POOL;
-        if ((x == 8u || x == 11u) && band == 25u) return BW_TILE_DESTRUCTIBLE;
-        if ((x == 5u || x == 14u) && band == 17u) return BW_TILE_TURRET_MOUNT;
-        return BW_TILE_GROUND;
-    }
+static uint8_t stage_1_tile_at(uint8_t x, uint16_t row) {
+    uint8_t band = (uint8_t)(row & 31u);
+    uint8_t wobble = (uint8_t)((row + (uint16_t)(x * 3u)) & 15u);
+    if ((x == 6u || x == 13u) && band == 22u) return BW_TILE_DESTRUCTIBLE;
+    if ((wobble < 2u) || ((x == 3u || x == 16u) && band > 10u)) return BW_TILE_CRYSTAL;
+    if ((x == 8u || x == 11u) && (band == 6u || band == 7u)) return BW_TILE_HAZARD;
+    return BW_TILE_GROUND;
+}
+
+static uint8_t stage_2_tile_at(uint8_t x, uint16_t row) {
+    uint8_t band = (uint8_t)(row & 31u);
+    if ((x < 3u || x > 16u) || ((row / 12u) & 1u && (x == 8u || x == 11u))) return BW_TILE_WALL;
+    if ((x == 9u || x == 10u) && band == 14u) return BW_TILE_GATE;
+    if ((x == 6u || x == 13u) && band == 24u) return BW_TILE_DESTRUCTIBLE;
+    if ((x == 4u || x == 15u) && (band == 20u || band == 21u)) return BW_TILE_TURRET_MOUNT;
+    return BW_TILE_WATER;
+}
+
+static uint8_t stage_3_tile_at(uint8_t x, uint16_t row) {
+    uint8_t band = (uint8_t)(row & 31u);
+    if ((x < 2u || x > 17u) && band < 25u) return BW_TILE_WALL;
+    if (((row + x) & 15u) == 0u) return BW_TILE_VENT_WARN;
+    if ((x == 6u || x == 13u) && band == 9u) return BW_TILE_WALL;
+    return BW_TILE_GROUND;
+}
+
+static uint8_t stage_4_tile_at(uint8_t x, uint16_t row) {
+    uint8_t band = (uint8_t)(row & 31u);
+    if ((x == 2u || x == 17u) && band < 28u) return BW_TILE_WALL;
+    if (((row + (uint16_t)(x * 5u)) & 31u) == 8u) return BW_TILE_BLACK_POOL;
+    if ((x == 8u || x == 11u) && band == 25u) return BW_TILE_DESTRUCTIBLE;
+    if ((x == 5u || x == 14u) && band == 17u) return BW_TILE_TURRET_MOUNT;
+    return BW_TILE_GROUND;
+}
+
+static uint8_t stage_5_tile_at(uint8_t x, uint16_t row) {
+    uint8_t band = (uint8_t)(row & 31u);
     if (((row / 10u) & 1u) && (x < 5u || x > 14u)) return BW_TILE_WALL;
     if (!((row / 10u) & 1u) && (x == 8u || x == 11u) && band < 12u) return BW_TILE_WALL;
     if (((row + x) & 23u) == 3u) return BW_TILE_BLACK_POOL;
     if ((x == 9u || x == 10u) && band == 22u) return BW_TILE_DESTRUCTIBLE;
     return BW_TILE_GROUND;
+}
+
+static uint8_t stage_base_tile_at(uint8_t stage, uint8_t x, uint16_t row) {
+    if (x == 0u || x == 19u) return BW_TILE_WALL;
+    switch (stage) {
+        case 0: return stage_0_tile_at(x, row);
+        case 1: return stage_1_tile_at(x, row);
+        case 2: return stage_2_tile_at(x, row);
+        case 3: return stage_3_tile_at(x, row);
+        case 4: return stage_4_tile_at(x, row);
+        default: return stage_5_tile_at(x, row);
+    }
 }
 
 static uint8_t stage_tile_at(uint8_t stage, uint8_t x, uint16_t row) {
@@ -393,7 +381,7 @@ static BWHandle bw_pool_spawn(void) {
     return BW_MAKE_HANDLE(slot, bw_pool_gen[slot]);
 }
 
-static void bw_pool_despawn(BWHandle h) {
+void bw_pool_despawn(BWHandle h) {
     uint8_t slot;
     if (BW_HANDLE_IS_NULL(h)) return;
     slot = BW_HANDLE_SLOT(h);
@@ -415,7 +403,7 @@ static uint8_t bw_handle_live(BWHandle h) {
     return (uint8_t)(bw_pool_gen[slot] == BW_HANDLE_GEN(h));
 }
 
-static BWPosition *pos_of(BWHandle h) {
+BWPosition *pos_of(BWHandle h) {
     if (!bw_handle_live(h)) return 0;
     return &bw_pool[BW_HANDLE_SLOT(h)].pos;
 }
@@ -509,7 +497,7 @@ static void set_sfx(uint8_t sfx) {
     if (sfx > bw_game.last_sfx) bw_game.last_sfx = sfx;
 }
 
-static void spawn_explosion(int16_t x, int16_t y) {
+void spawn_explosion(int16_t x, int16_t y) {
     BWHandle e;
     e = spawn_object(BW_OBJ_EXPLOSION, 0u, x, y, 0, 0, 1, 22u, 8u, 8u);
     if (!BW_HANDLE_IS_NULL(e)) {
@@ -529,7 +517,7 @@ static void award_score(uint16_t points) {
     bw_game.chain_timer = BW_CHAIN_TIME;
 }
 
-static uint16_t boss_time_bonus(void) {
+uint16_t boss_time_bonus(void) {
     if (bw_game.boss_timer >= 600u) return 0u;
     return (uint16_t)(10000u - (uint16_t)(bw_game.boss_timer / 6u) * 100u);
 }
@@ -583,7 +571,7 @@ static void player_hit(void) {
     set_sfx(BW_SFX_PLAYER_DEATH);
     clear_enemy_bullets();
     if (bw_game.lives == 0u) {
-        bw_game.scene = BW_SCENE_GAME_OVER;
+        bw_game.pending_scene = BW_SCENE_GAME_OVER;
         bw_game.title_choice = 0u;
     }
 }
@@ -592,7 +580,7 @@ static void spawn_pickup(uint8_t pickup, int16_t x, int16_t y) {
     spawn_object(BW_OBJ_PICKUP, pickup, x, y, BW_FIX(1) / 2, BW_FIX(1) / 2, 1, (uint8_t)(24u + pickup), 8u, 8u);
 }
 
-static void cinder_tread_removed(BWObject *enemy) {
+void cinder_tread_removed(BWObject *enemy) {
     if (bw_game.stage != BW_BOSS_CINDER_TREAD || enemy->subtype != BW_ENEMY_GATE_WALKER) return;
     if (bw_game.boss_guard) bw_game.boss_guard--;
 }
@@ -748,7 +736,7 @@ static void fire_weapon(uint8_t charged) {
     set_sfx(BW_SFX_PLAYER_SHOT);
 }
 
-static void fire_enemy_shot(int16_t x, int16_t y, int16_t vx, int16_t vy, uint8_t heavy) {
+void fire_enemy_shot(int16_t x, int16_t y, int16_t vx, int16_t vy, uint8_t heavy) {
     BWHandle e;
     e = spawn_object(BW_OBJ_ENEMY_SHOT, heavy ? 1u : 0u, x, y, vx, vy, 1, heavy ? 19u : 18u, heavy ? 6u : 4u, heavy ? 6u : 4u);
     if (!BW_HANDLE_IS_NULL(e)) {
@@ -757,7 +745,7 @@ static void fire_enemy_shot(int16_t x, int16_t y, int16_t vx, int16_t vy, uint8_
     }
 }
 
-static void spawn_laser_column(int16_t x, int16_t y_top, uint8_t active) {
+void spawn_laser_column(int16_t x, int16_t y_top, uint8_t active) {
     uint8_t i;
     uint8_t limit;
     limit = active == 2u ? 3u : 7u;
@@ -773,7 +761,7 @@ static void spawn_laser_column(int16_t x, int16_t y_top, uint8_t active) {
     }
 }
 
-static BWHandle spawn_enemy(uint8_t type, int16_t x, int16_t y, int8_t pattern) {
+BWHandle spawn_enemy(uint8_t type, int16_t x, int16_t y, int8_t pattern) {
     BWHandle e;
     uint8_t hp;
     hp = enemy_hp[type % BW_ENEMY_TYPE_COUNT];
@@ -1038,185 +1026,6 @@ static void update_player(uint8_t mask) {
     }
 }
 
-static void update_enemy(BWHandle entity, BWObject *o, BWPosition *p, BWVelocity *v) {
-    int16_t x;
-    int16_t y;
-    BWPosition *pp;
-    int16_t speed;
-    o->timer++;
-    if (o->cooldown) o->cooldown--;
-    pp = pos_of(bw_game.player);
-    x = (int16_t)(p->x >> BW_FP_SHIFT);
-    y = (int16_t)(p->y >> BW_FP_SHIFT);
-    if (o->flags & BW_FLAG_MINIBOSS) {
-        if (bw_game.stage == 2u && (o->timer & 31u) == 0u) {
-            fire_enemy_shot(80, y, 0, difficulty_bullet_speed(), 1u);
-        } else if (bw_game.stage == 4u && (o->timer & 95u) == 24u) {
-            spawn_enemy(BW_ENEMY_SIGNAL_WASP, 150, 36, 1);
-            spawn_enemy(BW_ENEMY_SIGNAL_WASP, 10, 52, -1);
-        } else if (bw_game.stage == 5u && o->timer == 32u) {
-            spawn_laser_column(x, y, 1u);
-            spawn_enemy(BW_ENEMY_RIFT_LARVA, 36, 10, 0);
-            spawn_enemy(BW_ENEMY_RIFT_LARVA, 124, 10, 0);
-        }
-    }
-    if (o->subtype == BW_ENEMY_IRON_LEECH || o->subtype == BW_ENEMY_RIFT_LARVA) {
-        if (pp != 0) {
-            int16_t px = (int16_t)(pp->x >> BW_FP_SHIFT);
-            if (px < x) v->x = (int16_t)-BW_FIX(1);
-            else if (px > x) v->x = BW_FIX(1);
-        }
-    }
-    if (o->subtype == BW_ENEMY_MUD_CRAWLER && (o->timer & 63u) == 0u) {
-        v->x = (int16_t)-v->x;
-        fire_enemy_shot(x, y, v->x > 0 ? BW_FIX(2) : (int16_t)-BW_FIX(2), 0, 0u);
-    }
-    if (o->subtype == BW_ENEMY_SPLIT_GULL && o->timer == 36u) {
-        fire_enemy_shot(x, y, 0, BW_FIX(1), 0u);
-    }
-    if (o->subtype == BW_ENEMY_REEF_TURRET && o->cooldown == 0u) {
-        speed = difficulty_bullet_speed();
-        if (bw_game.stage == 3u) {
-            fire_enemy_shot(x, y, (o->timer & 1u) ? BW_FIX(1) : (int16_t)-BW_FIX(1), speed, 1u);
-        } else if (pp != 0) {
-            int16_t px = (int16_t)(pp->x >> BW_FP_SHIFT);
-            fire_enemy_shot(x, y, (px < x) ? (int16_t)-BW_FIX(1) : (px > x) ? BW_FIX(1) : 0, speed, 0u);
-        } else {
-            fire_enemy_shot(x, y, 0, speed, 0u);
-        }
-        o->cooldown = 56u;
-    }
-    if (o->subtype == BW_ENEMY_CORE_EYE) {
-        if (o->cooldown == 18u) spawn_laser_column(x, (int16_t)(y + 14), 0u);
-        if (o->cooldown == 0u) {
-            spawn_laser_column(x, (int16_t)(y + 14), 1u);
-            o->cooldown = 82u;
-        }
-    }
-    if (o->subtype == BW_ENEMY_SHELLBACK && o->cooldown == 0u) {
-        fire_enemy_shot(x, y, 0, difficulty_bullet_speed(), 0u);
-        o->cooldown = 90u;
-    }
-    if (o->subtype == BW_ENEMY_GATE_WALKER && o->cooldown == 0u) {
-        fire_enemy_shot(x, y, (o->timer & 1u) ? BW_FIX(1) : (int16_t)-BW_FIX(1), difficulty_bullet_speed(), 0u);
-        o->cooldown = 44u;
-    }
-    if (o->subtype == BW_ENEMY_SIGNAL_WASP && o->cooldown == 0u) {
-        fire_enemy_shot(x, y, v->x, difficulty_bullet_speed(), 0u);
-        o->cooldown = 48u;
-    }
-    if (o->subtype == BW_ENEMY_CHAIN_MINE && (o->timer > 120u || o->hp <= 0)) {
-        fire_enemy_shot(x, y, BW_FIX(1), BW_FIX(1), 1u);
-        fire_enemy_shot(x, y, (int16_t)-BW_FIX(1), BW_FIX(1), 1u);
-        spawn_explosion(x, y);
-        bw_pool_despawn(entity);
-        return;
-    }
-    move_downscreen_object(p, v);
-    x = (int16_t)(p->x >> BW_FP_SHIFT);
-    y = (int16_t)(p->y >> BW_FP_SHIFT);
-    if (x < 4 || x > 156) v->x = (int16_t)-v->x;
-    if (y > 156) {
-        cinder_tread_removed(o);
-        bw_pool_despawn(entity);
-    }
-}
-
-static void update_boss(BWObject *o, BWPosition *p, BWVelocity *v) {
-    int16_t x;
-    int16_t y;
-    uint16_t phase_third;
-    o->timer++;
-    bw_game.boss_timer++;
-    x = (int16_t)(p->x >> BW_FP_SHIFT);
-    y = (int16_t)(p->y >> BW_FP_SHIFT);
-    if (x < 42 || x > 118) v->x = (int16_t)-v->x;
-    p->x += v->x;
-    if (y < 34) p->y += BW_FIX(1) / 3;
-
-    phase_third = (uint16_t)(bw_game.boss_max_hp / 3u);
-    if (bw_game.boss_hp < phase_third) bw_game.boss_phase = 2u;
-    else if (bw_game.boss_hp < (uint16_t)(phase_third * 2u)) bw_game.boss_phase = 1u;
-
-    if (o->state != bw_game.boss_phase) {
-        o->state = bw_game.boss_phase;
-        if (bw_game.stage == BW_BOSS_CINDER_TREAD && bw_game.boss_phase == 1u) {
-            bw_game.boss_guard = 4u;
-            spawn_enemy(BW_ENEMY_GATE_WALKER, 40, 12, -1);
-            spawn_enemy(BW_ENEMY_GATE_WALKER, 64, 14, -1);
-            spawn_enemy(BW_ENEMY_GATE_WALKER, 96, 14, 1);
-            spawn_enemy(BW_ENEMY_GATE_WALKER, 120, 12, 1);
-        } else if (bw_game.stage == BW_BOSS_STORM_WRAITH && bw_game.boss_phase == 1u) {
-            spawn_laser_column(52, y, 0u);
-            spawn_laser_column(108, y, 0u);
-        } else if (bw_game.stage == BW_BOSS_BLACKWATER_CORE && bw_game.boss_phase == 2u) {
-            v->x = BW_FIX(2);
-        }
-    }
-
-    if (bw_game.stage == BW_BOSS_MIRROR_MANTA && bw_game.boss_phase == 1u) {
-        if ((o->timer & 39u) == 0u) {
-            fire_enemy_shot(x, y, BW_FIX(2), BW_FIX(1), 0u);
-            fire_enemy_shot(x, y, (int16_t)-BW_FIX(2), BW_FIX(1), 0u);
-        }
-    } else if (bw_game.stage == BW_BOSS_LOCKJAW && bw_game.boss_phase == 2u) {
-        BWPosition *pp = pos_of(bw_game.player);
-        if (pp != 0 && (int16_t)(pp->y >> BW_FP_SHIFT) > BW_PLAYER_MIN_Y) pp->y -= BW_FIX(1) / 2;
-    } else if (bw_game.stage == BW_BOSS_CINDER_TREAD) {
-        if (bw_game.boss_phase == 2u) {
-            if ((o->timer & 63u) == 48u) spawn_laser_column(x, (int16_t)(y + 14), 0u);
-            else if ((o->timer & 63u) == 0u) spawn_laser_column(x, (int16_t)(y + 14), 1u);
-        }
-        if ((o->timer & 47u) == 0u) fire_enemy_shot(x, (int16_t)(y + 12), 0, difficulty_bullet_speed(), 1u);
-    } else if (bw_game.stage == BW_BOSS_STORM_WRAITH) {
-        if (bw_game.boss_phase == 2u) {
-            if ((o->timer & 63u) == 48u) spawn_laser_column((o->timer & 64u) ? 52 : 108, (int16_t)(y + 14), 0u);
-            else if ((o->timer & 63u) == 0u) spawn_laser_column((o->timer & 64u) ? 52 : 108, (int16_t)(y + 14), 1u);
-        } else if ((o->timer & 31u) == 0u) {
-            fire_enemy_shot(x, (int16_t)(y + 10), (o->timer & 64u) ? BW_FIX(1) : (int16_t)-BW_FIX(1), difficulty_bullet_speed(), 0u);
-        }
-    } else if (bw_game.stage == BW_BOSS_BLACKWATER_CORE) {
-        if (bw_game.boss_phase == 0u) {
-            if ((o->timer & 47u) == 0u) {
-                fire_enemy_shot((int16_t)(x - 18), (int16_t)(y + 10), 0, difficulty_bullet_speed(), 0u);
-                fire_enemy_shot((int16_t)(x + 18), (int16_t)(y + 10), 0, difficulty_bullet_speed(), 0u);
-                spawn_laser_column(x, y, 1u);
-            }
-            if (o->timer == 32u) spawn_enemy(BW_ENEMY_RIFT_LARVA, 80, 10, 0);
-        } else if (bw_game.boss_phase == 1u) {
-            if ((o->timer & 63u) == 48u) spawn_laser_column(x, (int16_t)(y + 14), 0u);
-            else if ((o->timer & 63u) == 0u) spawn_laser_column(x, (int16_t)(y + 14), 2u);
-            else if ((o->timer & 63u) == 16u) {
-                fire_enemy_shot(x, y, (int16_t)-BW_FIX(1), difficulty_bullet_speed(), 0u);
-                fire_enemy_shot(x, y, BW_FIX(1), difficulty_bullet_speed(), 0u);
-            }
-            if ((o->timer & 31u) == 0u) {
-                BWPosition *pp = pos_of(bw_game.player);
-                fire_enemy_shot(x, y, ((int16_t)(pp->x >> BW_FP_SHIFT) < x) ? (int16_t)-BW_FIX(1) : BW_FIX(1), difficulty_bullet_speed(), 1u);
-            }
-        } else if (bw_game.boss_phase == 2u) {
-            if (bw_game.scroll_y < BW_STAGE_SCROLL_START) bw_game.scroll_y++;
-            if ((o->timer & 23u) == 0u) fire_enemy_shot(x, y, 0, difficulty_bullet_speed(), 0u);
-        }
-    } else if ((o->timer & (bw_game.boss_phase ? 31u : 55u)) == 0u) {
-        if (bw_game.stage == BW_BOSS_LOCKJAW) spawn_laser_column(x, (int16_t)(y + 14), 1u);
-        if (bw_game.boss_phase == 1u) x = (int16_t)(x + ((o->timer & 32u) ? -18 : 18));
-        fire_enemy_shot(x, (int16_t)(y + 10), bw_game.boss_phase == 1u ? ((o->timer & 32u) ? BW_FIX(1) : (int16_t)-BW_FIX(1)) : 0, difficulty_bullet_speed(), (uint8_t)(bw_game.boss_phase == 2u));
-    }
-
-    if (bw_game.boss_hp == 0u) {
-        bw_game.boss_defeated = 1u;
-        bw_game.clear_timer = 90u;
-        bw_game.score += 10000u;
-        bw_game.score += (uint32_t)bw_game.lives * 5000u;
-        bw_game.score += boss_time_bonus();
-        if (bw_game.shield) bw_game.score += 3000u;
-        if (bw_game.medals & (uint8_t)(1u << bw_game.stage)) bw_game.score += 5000u;
-        spawn_explosion(x, y);
-        bw_pool_despawn(bw_game.boss);
-    }
-}
-
 static void update_objects(void) {
     uint8_t i;
     for (i = 0u; i < BW_POOL_CAP; i++) {
@@ -1408,16 +1217,16 @@ static void update_stage_flow(void) {
                 if (bw_game.boss_trial_stage + 1u >= BW_STAGE_COUNT) {
                     bw_game.boss_trial_unlocked = 1u;
                     bw_game.sound_test_unlocked = 1u;
-                    bw_game.scene = BW_SCENE_ENDING;
+                    bw_game.pending_scene = BW_SCENE_ENDING;
                 } else {
                     bw_game.boss_trial_stage++;
-                    start_boss_trial_stage(bw_game.boss_trial_stage);
+                    bw_game.pending_scene = start_boss_trial_stage(bw_game.boss_trial_stage);
                 }
             } else if (bw_game.stage + 1u >= BW_STAGE_COUNT) {
                 bw_game.highest_stage = BW_STAGE_COUNT - 1u;
                 bw_game.boss_trial_unlocked = 1u;
                 bw_game.sound_test_unlocked = 1u;
-                bw_game.scene = BW_SCENE_ENDING;
+                bw_game.pending_scene = BW_SCENE_ENDING;
             } else {
                 if (bw_game.highest_stage < bw_game.stage + 1u) bw_game.highest_stage = (uint8_t)(bw_game.stage + 1u);
                 if (bw_game.highest_stage >= 2u) bw_game.practice_unlocked = 1u;
@@ -1427,9 +1236,9 @@ static void update_stage_flow(void) {
                 bw_game.password_error_timer = 0u;
                 if (bw_game.difficulty == BW_DIFFICULTY_CADET ||
                     (bw_game.difficulty == BW_DIFFICULTY_PILOT && ((bw_game.stage & 1u) == 1u))) {
-                    bw_game.scene = BW_SCENE_PASSWORD;
+                    bw_game.pending_scene = BW_SCENE_PASSWORD;
                 } else {
-                    bw_game.scene = BW_SCENE_STAGE_CLEAR;
+                    bw_game.pending_scene = BW_SCENE_STAGE_CLEAR;
                     bw_game.clear_timer = 70u;
                 }
             }
@@ -1455,13 +1264,11 @@ static void update_stage_flow(void) {
     }
 }
 
-static void update_play(uint8_t mask) {
+static uint8_t update_play(uint8_t mask) {
+    bw_game.pending_scene = BW_SCENE_PLAY;
     bw_game.frame++;
     bw_game.stage_timer++;
-    if (edge_pressed(mask, 0x40u)) {
-        bw_game.scene = BW_SCENE_PAUSE;
-        return;
-    }
+    if (edge_pressed(mask, 0x40u)) return BW_SCENE_PAUSE;
     if (bw_game.invuln_timer) bw_game.invuln_timer--;
     if (bw_game.respawn_timer) {
         bw_game.respawn_timer--;
@@ -1476,13 +1283,13 @@ static void update_play(uint8_t mask) {
     update_objects();
     resolve_collisions();
     update_stage_flow();
+    return bw_game.pending_scene;
 }
 
 static void init_stage_common(uint8_t stage) {
     bw_pool_init();
     bw_game.stage = stage;
     bw_game.selected_stage = stage;
-    bw_game.scene = BW_SCENE_STAGE_INTRO;
     bw_game.intro_timer = (uint8_t)((stage == 0u && bw_game.run_mode == BW_MODE_MAIN_MISSION) ? 240u : 90u);
     bw_game.stage_timer = 0u;
     bw_game.scroll_y = BW_STAGE_SCROLL_START;
@@ -1524,7 +1331,7 @@ void bw_init(void) BW_BANKED {
     bw_game.continues_left = difficulty_continues(bw_game.difficulty);
 }
 
-void bw_start_main(uint8_t difficulty) BW_BANKED {
+uint8_t bw_start_main(uint8_t difficulty) BW_BANKED {
     bw_game.run_mode = BW_MODE_MAIN_MISSION;
     bw_game.difficulty = difficulty;
     bw_game.lives = difficulty_lives(difficulty);
@@ -1536,10 +1343,10 @@ void bw_start_main(uint8_t difficulty) BW_BANKED {
     bw_game.bombs = 3u;
     bw_game.score = 0u;
     bw_game.medals = 0u;
-    bw_start_stage(0u);
+    return bw_start_stage(0u);
 }
 
-void bw_start_practice(uint8_t stage) BW_BANKED {
+uint8_t bw_start_practice(uint8_t stage) BW_BANKED {
     if (stage >= BW_STAGE_COUNT) stage = 0u;
     bw_game.run_mode = BW_MODE_PRACTICE;
     bw_game.lives = 3u;
@@ -1549,10 +1356,10 @@ void bw_start_practice(uint8_t stage) BW_BANKED {
     bw_game.speed_level = 1u;
     bw_game.shield = 0u;
     bw_game.bombs = 3u;
-    bw_start_stage(stage);
+    return bw_start_stage(stage);
 }
 
-void bw_start_boss_trial(uint8_t difficulty) BW_BANKED {
+uint8_t bw_start_boss_trial(uint8_t difficulty) BW_BANKED {
     bw_game.run_mode = BW_MODE_BOSS_TRIAL;
     bw_game.difficulty = difficulty;
     bw_game.lives = difficulty_lives(difficulty);
@@ -1561,29 +1368,32 @@ void bw_start_boss_trial(uint8_t difficulty) BW_BANKED {
     bw_game.weapon_power = 2u;
     bw_game.speed_level = 1u;
     bw_game.boss_trial_stage = 0u;
-    start_boss_trial_stage(0u);
+    return start_boss_trial_stage(0u);
 }
 
-void bw_start_stage(uint8_t stage) BW_BANKED {
+uint8_t bw_start_stage(uint8_t stage) BW_BANKED {
     if (stage >= BW_STAGE_COUNT) stage = 0u;
     init_stage_common(stage);
+    return BW_SCENE_STAGE_INTRO;
 }
 
-static void start_boss_trial_stage(uint8_t stage) {
-    bw_start_stage(stage);
+static uint8_t start_boss_trial_stage(uint8_t stage) {
+    uint8_t scene = bw_start_stage(stage);
     bw_game.stage_timer = (uint16_t)(BW_NORMAL_STAGE_END - 1u);
     bw_game.scroll_y = scroll_for_stage_timer(BW_NORMAL_STAGE_END - 1u);
     bw_game.next_wave = next_wave_after_timer(BW_NORMAL_STAGE_END);
     bw_game.midboss_spawned = 1u;
+    return scene;
 }
 
-static void bw_continue_stage(void) {
+static uint8_t bw_continue_stage(void) {
     uint8_t resume_stage;
     uint8_t resume_checkpoint;
+    uint8_t scene;
     resume_stage = bw_game.stage;
     resume_checkpoint = bw_game.checkpoint;
-    bw_start_stage(resume_stage);
-    if (bw_game.difficulty == BW_DIFFICULTY_ACE || resume_checkpoint == 0u) return;
+    scene = bw_start_stage(resume_stage);
+    if (bw_game.difficulty == BW_DIFFICULTY_ACE || resume_checkpoint == 0u) return scene;
     if (resume_checkpoint >= 2u) {
         bw_game.checkpoint = 2u;
         bw_game.stage_timer = BW_NORMAL_STAGE_END;
@@ -1597,36 +1407,38 @@ static void bw_continue_stage(void) {
         bw_game.scroll_y = scroll_for_stage_timer(BW_MID_STAGE_CHECKPOINT);
         bw_game.next_wave = next_wave_after_timer(BW_MID_STAGE_CHECKPOINT);
     }
+    return scene;
 }
 
 static uint8_t highest_selectable_stage(void) {
     return (bw_game.highest_stage < BW_STAGE_COUNT) ? bw_game.highest_stage : (uint8_t)(BW_STAGE_COUNT - 1u);
 }
 
-static void enter_password_scene(uint8_t entry_mode) {
-    bw_game.scene = BW_SCENE_PASSWORD;
+static uint8_t enter_password_scene(uint8_t entry_mode) {
     bw_game.password_mode = entry_mode;
     bw_game.password_cursor = 5u;
     bw_game.password_error_timer = 0u;
     bw_make_password(bw_game.password);
+    return BW_SCENE_PASSWORD;
 }
 
-static void enter_practice_select(void) {
+static uint8_t enter_practice_select(void) {
     bw_game.selected_stage = highest_selectable_stage();
-    bw_game.scene = BW_SCENE_STAGE_SELECT;
+    return BW_SCENE_STAGE_SELECT;
 }
 
-static void update_splash(uint8_t mask) {
+static uint8_t update_splash(uint8_t mask) {
     if (bw_game.splash_timer) bw_game.splash_timer--;
     if (bw_game.splash_timer == 0u ||
         edge_pressed(mask, 0x40u) ||
         edge_pressed(mask, 0x10u) ||
         edge_pressed(mask, 0x20u)) {
-        bw_game.scene = BW_SCENE_TITLE;
+        return BW_SCENE_TITLE;
     }
+    return BW_SCENE_SPLASH;
 }
 
-static void update_title(uint8_t mask) {
+static uint8_t update_title(uint8_t mask) {
     uint8_t choices;
     uint8_t practice;
     uint8_t password_index;
@@ -1640,19 +1452,19 @@ static void update_title(uint8_t mask) {
     if (edge_pressed(mask, 0x01u) && bw_game.title_choice) bw_game.title_choice--;
     if (edge_pressed(mask, 0x02u) && bw_game.title_choice + 1u < choices) bw_game.title_choice++;
     if (edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x10u) || edge_pressed(mask, 0x20u)) {
-        if (bw_game.title_choice == 0u) bw_start_main(bw_game.difficulty);
-        else if (practice && bw_game.title_choice == 1u) enter_practice_select();
-        else if (bw_game.title_choice == password_index) enter_password_scene(1u);
-        else if (bw_game.boss_trial_unlocked && bw_game.title_choice == boss_index) {
-            bw_start_boss_trial(bw_game.difficulty);
-        } else {
-            bw_game.scene = BW_SCENE_OPTIONS;
-            bw_game.option_choice = 0u;
+        if (bw_game.title_choice == 0u) return bw_start_main(bw_game.difficulty);
+        if (practice && bw_game.title_choice == 1u) return enter_practice_select();
+        if (bw_game.title_choice == password_index) return enter_password_scene(1u);
+        if (bw_game.boss_trial_unlocked && bw_game.title_choice == boss_index) {
+            return bw_start_boss_trial(bw_game.difficulty);
         }
+        bw_game.option_choice = 0u;
+        return BW_SCENE_OPTIONS;
     }
+    return BW_SCENE_TITLE;
 }
 
-static void update_options(uint8_t mask) {
+static uint8_t update_options(uint8_t mask) {
     if (edge_pressed(mask, 0x01u) && bw_game.option_choice) bw_game.option_choice--;
     if (edge_pressed(mask, 0x02u) && bw_game.option_choice < 2u) bw_game.option_choice++;
     if (edge_pressed(mask, 0x04u) || edge_pressed(mask, 0x08u) || edge_pressed(mask, 0x10u) || edge_pressed(mask, 0x20u)) {
@@ -1660,10 +1472,11 @@ static void update_options(uint8_t mask) {
         else if (bw_game.option_choice == 1u) bw_game.button_layout ^= 1u;
         else if (bw_game.sound_test_unlocked) bw_game.last_sfx = BW_SFX_PLAYER_SHOT;
     }
-    if (edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x80u)) bw_game.scene = BW_SCENE_TITLE;
+    if (edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x80u)) return BW_SCENE_TITLE;
+    return BW_SCENE_OPTIONS;
 }
 
-static void update_stage_select(uint8_t mask) {
+static uint8_t update_stage_select(uint8_t mask) {
     uint8_t max_stage;
     max_stage = highest_selectable_stage();
     if (bw_game.selected_stage > max_stage) bw_game.selected_stage = max_stage;
@@ -1673,47 +1486,41 @@ static void update_stage_select(uint8_t mask) {
     if (edge_pressed(mask, 0x08u) || edge_pressed(mask, 0x02u)) {
         bw_game.selected_stage = (bw_game.selected_stage < max_stage) ? (uint8_t)(bw_game.selected_stage + 1u) : 0u;
     }
-    if (edge_pressed(mask, 0x80u)) {
-        bw_game.scene = BW_SCENE_TITLE;
-        return;
-    }
+    if (edge_pressed(mask, 0x80u)) return BW_SCENE_TITLE;
     if (edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x10u) || edge_pressed(mask, 0x20u)) {
-        bw_start_practice(bw_game.selected_stage);
+        return bw_start_practice(bw_game.selected_stage);
     }
+    return BW_SCENE_STAGE_SELECT;
 }
 
-static void update_game_over(uint8_t mask) {
+static uint8_t update_game_over(uint8_t mask) {
     if (edge_pressed(mask, 0x04u) || edge_pressed(mask, 0x08u)) bw_game.title_choice ^= 1u;
     if (edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x10u) || edge_pressed(mask, 0x20u)) {
         if (bw_game.title_choice == 0u && bw_game.continues_left) {
             bw_game.continues_left--;
             bw_game.lives = difficulty_lives(bw_game.difficulty);
-            bw_continue_stage();
-        } else {
-            bw_game.scene = BW_SCENE_TITLE;
+            return bw_continue_stage();
         }
+        return BW_SCENE_TITLE;
     }
+    return BW_SCENE_GAME_OVER;
 }
 
-static void update_password(uint8_t mask) {
+static uint8_t update_password(uint8_t mask) {
     if (bw_game.password_error_timer) bw_game.password_error_timer--;
 
     if (!bw_game.password_mode) {
-        if (edge_pressed(mask, 0x80u)) {
-            bw_game.scene = BW_SCENE_TITLE;
-            return;
-        }
+        if (edge_pressed(mask, 0x80u)) return BW_SCENE_TITLE;
         if (edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x10u) || edge_pressed(mask, 0x20u)) {
-            if (bw_game.stage + 1u < BW_STAGE_COUNT && bw_game.boss_defeated) bw_start_stage((uint8_t)(bw_game.stage + 1u));
-            else bw_game.scene = BW_SCENE_TITLE;
+            if (bw_game.stage + 1u < BW_STAGE_COUNT && bw_game.boss_defeated) {
+                return bw_start_stage((uint8_t)(bw_game.stage + 1u));
+            }
+            return BW_SCENE_TITLE;
         }
-        return;
+        return BW_SCENE_PASSWORD;
     }
 
-    if (edge_pressed(mask, 0x80u)) {
-        bw_game.scene = BW_SCENE_TITLE;
-        return;
-    }
+    if (edge_pressed(mask, 0x80u)) return BW_SCENE_TITLE;
     if (edge_pressed(mask, 0x04u)) bw_game.password_cursor = bw_password_next_cursor(bw_game.password_cursor, -1);
     if (edge_pressed(mask, 0x08u)) bw_game.password_cursor = bw_password_next_cursor(bw_game.password_cursor, 1);
     if (edge_pressed(mask, 0x01u)) {
@@ -1735,37 +1542,61 @@ static void update_password(uint8_t mask) {
             bw_game.run_mode = BW_MODE_MAIN_MISSION;
             bw_game.score = 0u;
             bw_game.password_mode = 0u;
-            bw_start_stage(bw_game.highest_stage);
-        } else {
-            bw_game.password_error_timer = 60u;
-            set_sfx(BW_SFX_WARNING);
+            return bw_start_stage(bw_game.highest_stage);
         }
+        bw_game.password_error_timer = 60u;
+        set_sfx(BW_SFX_WARNING);
     }
+    return BW_SCENE_PASSWORD;
+}
+
+static uint8_t update_stage_intro(uint8_t mask) {
+    if (bw_game.intro_timer) bw_game.intro_timer--;
+    if (bw_game.intro_timer == 0u || edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x10u) || edge_pressed(mask, 0x20u)) {
+        return BW_SCENE_PLAY;
+    }
+    return BW_SCENE_STAGE_INTRO;
+}
+
+static uint8_t update_pause(uint8_t mask) {
+    if ((mask & 0xc0u) == 0xc0u) return BW_SCENE_TITLE;
+    if (edge_pressed(mask, 0x40u)) return BW_SCENE_PLAY;
+    return BW_SCENE_PAUSE;
+}
+
+static uint8_t update_stage_clear(uint8_t mask) {
+    if (bw_game.clear_timer) bw_game.clear_timer--;
+    if (bw_game.clear_timer == 0u || edge_pressed(mask, 0x40u)) {
+        return bw_start_stage((uint8_t)(bw_game.stage + 1u));
+    }
+    return BW_SCENE_STAGE_CLEAR;
+}
+
+static uint8_t update_ending(uint8_t mask) {
+    if (edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x10u) || edge_pressed(mask, 0x20u)) return BW_SCENE_TITLE;
+    return BW_SCENE_ENDING;
 }
 
 void bw_update(const BWInput *input) BW_BANKED {
     uint8_t mask;
+    uint8_t next;
     mask = input_mask(input);
     bw_game.last_sfx = BW_SFX_NONE;
-    if (bw_game.scene == BW_SCENE_SPLASH) update_splash(mask);
-    else if (bw_game.scene == BW_SCENE_TITLE) update_title(mask);
-    else if (bw_game.scene == BW_SCENE_OPTIONS) update_options(mask);
-    else if (bw_game.scene == BW_SCENE_STAGE_SELECT) update_stage_select(mask);
-    else if (bw_game.scene == BW_SCENE_STAGE_INTRO) {
-        if (bw_game.intro_timer) bw_game.intro_timer--;
-        if (bw_game.intro_timer == 0u || edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x10u) || edge_pressed(mask, 0x20u)) bw_game.scene = BW_SCENE_PLAY;
-    } else if (bw_game.scene == BW_SCENE_PLAY) update_play(mask);
-    else if (bw_game.scene == BW_SCENE_PAUSE) {
-        if (edge_pressed(mask, 0x40u)) bw_game.scene = BW_SCENE_PLAY;
-        if ((mask & 0xc0u) == 0xc0u) bw_game.scene = BW_SCENE_TITLE;
-    } else if (bw_game.scene == BW_SCENE_STAGE_CLEAR) {
-        if (bw_game.clear_timer) bw_game.clear_timer--;
-        if (bw_game.clear_timer == 0u || edge_pressed(mask, 0x40u)) bw_start_stage((uint8_t)(bw_game.stage + 1u));
-    } else if (bw_game.scene == BW_SCENE_PASSWORD) update_password(mask);
-    else if (bw_game.scene == BW_SCENE_GAME_OVER) update_game_over(mask);
-    else if (bw_game.scene == BW_SCENE_ENDING) {
-        if (edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x10u) || edge_pressed(mask, 0x20u)) bw_game.scene = BW_SCENE_TITLE;
+    switch (bw_game.scene) {
+        case BW_SCENE_SPLASH:       next = update_splash(mask); break;
+        case BW_SCENE_TITLE:        next = update_title(mask); break;
+        case BW_SCENE_OPTIONS:      next = update_options(mask); break;
+        case BW_SCENE_STAGE_SELECT: next = update_stage_select(mask); break;
+        case BW_SCENE_STAGE_INTRO:  next = update_stage_intro(mask); break;
+        case BW_SCENE_PLAY:         next = update_play(mask); break;
+        case BW_SCENE_PAUSE:        next = update_pause(mask); break;
+        case BW_SCENE_STAGE_CLEAR:  next = update_stage_clear(mask); break;
+        case BW_SCENE_PASSWORD:     next = update_password(mask); break;
+        case BW_SCENE_GAME_OVER:    next = update_game_over(mask); break;
+        case BW_SCENE_ENDING:       next = update_ending(mask); break;
+        default:                    next = bw_game.scene; break;
     }
+    bw_game.scene = next;
     bw_game.last_input_mask = mask;
 }
 

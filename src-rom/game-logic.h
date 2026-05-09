@@ -183,6 +183,7 @@ typedef uint16_t BWHandle;
 
 typedef struct BWGame {
     uint8_t scene;
+    uint8_t pending_scene; /* Internal to update_play and its callees; see ADR-0006. */
     uint8_t run_mode;
     uint8_t difficulty;
     uint8_t button_layout;
@@ -247,10 +248,10 @@ typedef struct BWGame {
 extern BWGame bw_game;
 
 void bw_init(void) BW_BANKED;
-void bw_start_main(uint8_t difficulty) BW_BANKED;
-void bw_start_practice(uint8_t stage) BW_BANKED;
-void bw_start_boss_trial(uint8_t difficulty) BW_BANKED;
-void bw_start_stage(uint8_t stage) BW_BANKED;
+uint8_t bw_start_main(uint8_t difficulty) BW_BANKED;
+uint8_t bw_start_practice(uint8_t stage) BW_BANKED;
+uint8_t bw_start_boss_trial(uint8_t difficulty) BW_BANKED;
+uint8_t bw_start_stage(uint8_t stage) BW_BANKED;
 void bw_update(const BWInput *input) BW_BANKED;
 
 uint8_t bw_live_objects(void) BW_BANKED;
@@ -273,18 +274,5 @@ uint8_t bw_boss_health_segments(void) BW_BANKED;
 
 const char *bw_boss_name(uint8_t boss) BW_BANKED;
 const char *bw_weapon_name(uint8_t weapon) BW_BANKED;
-
-#ifndef __SDCC
-uint8_t bw_current_music_track(void) BW_BANKED;
-const char *bw_stage_name(uint8_t stage) BW_BANKED;
-const char *bw_difficulty_name(uint8_t difficulty) BW_BANKED;
-void bw_test_collect_pickup(uint8_t pickup);
-void bw_test_spawn_enemy_shot(int16_t x, int16_t y, uint8_t heavy);
-void bw_test_spawn_enemy(uint8_t type, int16_t x, int16_t y);
-void bw_test_spawn_player_shot(int16_t x, int16_t y, uint8_t power);
-int16_t bw_test_enemy_hp(uint8_t type);
-void bw_test_set_object_position(uint8_t type, uint8_t subtype, int16_t x, int16_t y);
-int16_t bw_test_player_vy(void);
-#endif
 
 #endif /* BLACKWATER_GAME_LOGIC_H */

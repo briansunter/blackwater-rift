@@ -4,7 +4,7 @@ LCC := $(GBDK_HOME)/bin/lcc
 PROJECT := blackwater-rift
 ROM := dist/$(PROJECT).gb
 WEB_ROM := public/roms/$(PROJECT).gb
-SRC := src-rom/main.c src-rom/game-logic.c src-rom/password.c src-rom/assets.c
+SRC := src-rom/main.c src-rom/game-logic.c src-rom/enemies.c src-rom/bosses.c src-rom/password.c src-rom/assets.c
 
 LCCFLAGS := -Wf--max-allocs-per-node200000 -Wm-ynBLACKWATER -Wm-yt0x03 -Wm-yo4 -Wm-ya1
 
@@ -28,7 +28,7 @@ $(WEB_ROM): $(ROM)
 
 test-c:
 	@mkdir -p test-artifacts
-	$(HOST_CC) $(HOST_CFLAGS) -o test-artifacts/test-logic test/c/test_logic.c src-rom/game-logic.c src-rom/password.c
+	$(HOST_CC) $(HOST_CFLAGS) -o test-artifacts/test-logic test/c/test_logic.c src-rom/game-logic.c src-rom/enemies.c src-rom/bosses.c src-rom/password.c
 	./test-artifacts/test-logic
 
 clean:
