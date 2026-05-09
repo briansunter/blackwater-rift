@@ -67,12 +67,12 @@ static uint32_t ui_last_score = 0xffffffffu;
 static uint8_t tile_load_buffer[TILE_LOAD_CHUNK * 16u];
 
 static const char *const ui_stage_names[BW_STAGE_COUNT] = {
-    "DK",
-    "RF",
-    "CN",
-    "A",
-    "RY",
-    "HT"
+    "SUNKEN DOCKS",
+    "GLASS REEF",
+    "BONE CANAL",
+    "ASH FLATS",
+    "NIGHT RELAY",
+    "RIFT HEART"
 };
 
 static const char *const ui_difficulty_names[3] = {
@@ -223,10 +223,15 @@ static void draw_marker(uint8_t y, uint8_t enabled) {
 }
 
 static void draw_stage_label(uint8_t y, uint8_t stage) {
-    char stage_line[3];
+    char stage_line[8];
     stage_line[0] = 'S';
-    stage_line[1] = (char)('1' + stage);
-    stage_line[2] = 0;
+    stage_line[1] = 'T';
+    stage_line[2] = 'A';
+    stage_line[3] = 'G';
+    stage_line[4] = 'E';
+    stage_line[5] = ' ';
+    stage_line[6] = (char)('1' + stage);
+    stage_line[7] = 0;
     draw_center(y, stage_line);
 }
 
@@ -378,20 +383,34 @@ static void render_stage_select(void) {
 }
 
 static void render_intro(void) {
-    clear_screen(BW_TILE_EMPTY);
-    draw_stage_label(3u, bw_game.stage);
-    draw_center(5u, ui_stage_names[bw_game.stage]);
-    if (bw_game.run_mode == BW_MODE_MAIN_MISSION && bw_game.stage == 0u) {
-        /* Full script: THE SEA ROSE / CITIES SANK / MACHINES WAKE / PILOT THE WISP / BREAK THE RIFT */
-        draw_center(7u, "SEA");
-        draw_center(8u, "SANK");
-        draw_center(9u, "WAKE");
-        draw_center(12u, "WISP");
-        draw_center(13u, "RIFT");
-    } else {
-        /* Full node text: RIFT NODE: / ACTIVE */
-        draw_center(9u, "NODE");
-        draw_center(10u, "ON");
+    uint8_t cinematic;
+    uint8_t reveal;
+    uint8_t i;
+
+    cinematic = (uint8_t)(bw_game.run_mode == BW_MODE_MAIN_MISSION && bw_game.stage == 0u);
+
+    if (ui_last_scene != BW_SCENE_STAGE_INTRO) {
+        clear_screen(BW_TILE_EMPTY);
+        draw_wave_row(0u);
+        draw_wave_row(17u);
+        draw_stage_label(2u, bw_game.stage);
+        draw_center(4u, ui_stage_names[bw_game.stage]);
+        if (!cinematic) {
+            draw_center(10u, "RIFT NODE");
+            draw_center(12u, "ACTIVE");
+        }
+        for (i = 0u; i < 40u; i++) hide_sprite(i);
+    }
+
+    if (cinematic) {
+        /* Sequential reveal: timer starts at 240, decrements each frame.
+         * One line appears every 40 frames (~0.67 s). */
+        reveal = (uint8_t)((240u - bw_game.intro_timer) / 40u);
+        if (reveal >= 1u) draw_center(7u,  "THE SEA ROSE");
+        if (reveal >= 2u) draw_center(8u,  "CITIES SANK");
+        if (reveal >= 3u) draw_center(9u,  "MACHINES WAKE");
+        if (reveal >= 4u) draw_center(11u, "PILOT THE WISP");
+        if (reveal >= 5u) draw_center(13u, "BREAK THE RIFT");
     }
 }
 
@@ -511,7 +530,9 @@ static void render_frame(void) {
     uint8_t ui_animated;
 
     ui_scene = (uint8_t)(bw_game.scene != BW_SCENE_PLAY && bw_game.scene != BW_SCENE_PAUSE);
-    ui_animated = (uint8_t)(bw_game.scene == BW_SCENE_SPLASH || bw_game.scene == BW_SCENE_TITLE);
+    ui_animated = (uint8_t)(bw_game.scene == BW_SCENE_SPLASH ||
+                            bw_game.scene == BW_SCENE_TITLE ||
+                            bw_game.scene == BW_SCENE_STAGE_INTRO);
     ui_dirty = (uint8_t)(
         bw_game.scene != ui_last_scene ||
         bw_game.title_choice != ui_last_choice ||

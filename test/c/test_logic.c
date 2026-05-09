@@ -12,8 +12,8 @@ static void tick_empty(void) {
 }
 
 static void enter_play(void) {
-    uint8_t i;
-    for (i = 0; i < 90u && bw_game.scene == BW_SCENE_STAGE_INTRO; i++) tick_empty();
+    uint16_t i;
+    for (i = 0; i < 250u && bw_game.scene == BW_SCENE_STAGE_INTRO; i++) tick_empty();
     assert(bw_game.scene == BW_SCENE_PLAY);
 }
 
