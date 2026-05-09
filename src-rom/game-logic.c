@@ -1450,7 +1450,7 @@ static void init_stage_common(uint8_t stage) {
     bw_game.stage = stage;
     bw_game.selected_stage = stage;
     bw_game.scene = BW_SCENE_STAGE_INTRO;
-    bw_game.intro_timer = 80u;
+    bw_game.intro_timer = (uint8_t)((stage == 0u && bw_game.run_mode == BW_MODE_MAIN_MISSION) ? 240u : 90u);
     bw_game.stage_timer = 0u;
     bw_game.scroll_y = BW_STAGE_SCROLL_START;
     bw_game.next_wave = 18u;
