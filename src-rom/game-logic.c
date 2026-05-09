@@ -1583,6 +1583,16 @@ static void enter_practice_select(void) {
     bw_game.scene = BW_SCENE_STAGE_SELECT;
 }
 
+static void update_splash(uint8_t mask) {
+    if (bw_game.splash_timer) bw_game.splash_timer--;
+    if (bw_game.splash_timer == 0u ||
+        edge_pressed(mask, 0x40u) ||
+        edge_pressed(mask, 0x10u) ||
+        edge_pressed(mask, 0x20u)) {
+        bw_game.scene = BW_SCENE_TITLE;
+    }
+}
+
 static void update_title(uint8_t mask) {
     uint8_t choices;
     uint8_t practice;
@@ -1704,7 +1714,8 @@ void bw_update(const BWInput *input) BW_BANKED {
     uint8_t mask;
     mask = input_mask(input);
     bw_game.last_sfx = BW_SFX_NONE;
-    if (bw_game.scene == BW_SCENE_TITLE) update_title(mask);
+    if (bw_game.scene == BW_SCENE_SPLASH) update_splash(mask);
+    else if (bw_game.scene == BW_SCENE_TITLE) update_title(mask);
     else if (bw_game.scene == BW_SCENE_OPTIONS) update_options(mask);
     else if (bw_game.scene == BW_SCENE_STAGE_SELECT) update_stage_select(mask);
     else if (bw_game.scene == BW_SCENE_STAGE_INTRO) {
@@ -1907,8 +1918,9 @@ uint8_t bw_boss_health_segments(void) BW_BANKED {
 
 #ifndef __SDCC
 uint8_t bw_current_music_track(void) BW_BANKED {
-    if (bw_game.scene == BW_SCENE_TITLE || bw_game.scene == BW_SCENE_OPTIONS ||
-        bw_game.scene == BW_SCENE_PASSWORD || bw_game.scene == BW_SCENE_STAGE_SELECT) return 1u;
+    if (bw_game.scene == BW_SCENE_SPLASH || bw_game.scene == BW_SCENE_TITLE ||
+        bw_game.scene == BW_SCENE_OPTIONS || bw_game.scene == BW_SCENE_PASSWORD ||
+        bw_game.scene == BW_SCENE_STAGE_SELECT) return 1u;
     if (bw_game.scene == BW_SCENE_GAME_OVER) return 11u;
     if (bw_game.scene == BW_SCENE_ENDING) return 10u;
     if (bw_game.boss_spawned) {

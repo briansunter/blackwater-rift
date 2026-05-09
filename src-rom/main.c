@@ -9,9 +9,39 @@
 #define FONT_COUNT 43u
 #define SPRITE_BASE 96u
 #define SPRITE_TILE_COUNT 69u
+#define LOGO_BASE 165u
+#define LOGO_TILE_COUNT 44u
+#define DECO_BASE 209u
+#define DECO_TILE_COUNT 8u
 #define TILE_LOAD_CHUNK 8u
 #define PLAY_BG_TILES_H (BW_SCREEN_TILES_H + 1u)
 #define PLAY_SPLIT_SCANLINE (BW_HUD_TILES_H * 8u)
+
+/* Per-letter offsets into title_logo_tiles[] (4 tiles per letter, TL,TR,BL,BR). */
+#define LOGO_B  0u
+#define LOGO_L  4u
+#define LOGO_A  8u
+#define LOGO_C 12u
+#define LOGO_K 16u
+#define LOGO_W 20u
+#define LOGO_T 24u
+#define LOGO_E 28u
+#define LOGO_R 32u
+#define LOGO_I 36u
+#define LOGO_F 40u
+
+/* Decoration tile indices (relative to DECO_BASE). */
+#define DECO_FILL  0u
+#define DECO_DITHER 1u
+#define DECO_WAVE_A 2u
+#define DECO_WAVE_B 3u
+#define DECO_BAR_TOP 4u
+#define DECO_BAR_BOT 5u
+#define DECO_DOT   6u
+#define DECO_DBAR  7u
+
+#define BGP_NORMAL  0xE4u
+#define BGP_INVERT  0x1Bu
 
 static uint8_t bg_map[BW_SCREEN_TILES_W * PLAY_BG_TILES_H];
 static BWSpriteEntry sprite_entries[BW_MAX_RENDER_SPRITES];
@@ -77,7 +107,27 @@ static uint8_t font_tile_for(char c) {
     if (c >= 'A' && c <= 'Z') return (uint8_t)(FONT_BASE + (uint8_t)(c - 'A'));
     if (c >= '0' && c <= '9') return (uint8_t)(FONT_BASE + 26u + (uint8_t)(c - '0'));
     if (c == '-') return FONT_BASE + 38u;
+    if (c == '@') return FONT_BASE + 42u;
     return FONT_BASE + 36u;
+}
+
+static const int8_t bw_bob_table[16] = {
+    0, 1, 2, 3, 3, 2, 1, 0, -1, -2, -3, -3, -2, -1, 0, 0
+};
+
+static void place_ship_sprite(uint8_t sx, uint8_t sy) {
+    set_sprite_tile(0u, (uint8_t)(SPRITE_BASE + 1u));
+    set_sprite_tile(1u, (uint8_t)(SPRITE_BASE + 2u));
+    set_sprite_tile(2u, (uint8_t)(SPRITE_BASE + 3u));
+    set_sprite_tile(3u, (uint8_t)(SPRITE_BASE + 4u));
+    set_sprite_prop(0u, 0u);
+    set_sprite_prop(1u, 0u);
+    set_sprite_prop(2u, 0u);
+    set_sprite_prop(3u, 0u);
+    move_sprite(0u, sx, sy);
+    move_sprite(1u, (uint8_t)(sx + 8u), sy);
+    move_sprite(2u, sx, (uint8_t)(sy + 8u));
+    move_sprite(3u, (uint8_t)(sx + 8u), (uint8_t)(sy + 8u));
 }
 
 static void copy_tiles_from_bank2(const uint8_t *source, uint8_t loaded, uint8_t chunk) {
@@ -109,6 +159,8 @@ static void load_initial_tiles(void) {
     load_tile_block(0u, BG_TILE_COUNT, bg_tiles, 0u);
     load_tile_block(FONT_BASE, FONT_COUNT, font_tiles, 0u);
     load_tile_block(SPRITE_BASE, SPRITE_TILE_COUNT, sprite_tiles, 1u);
+    load_tile_block(LOGO_BASE, LOGO_TILE_COUNT, title_logo_tiles, 0u);
+    load_tile_block(DECO_BASE, DECO_TILE_COUNT, title_deco_tiles, 0u);
 }
 
 static void clear_screen(uint8_t tile) {
@@ -177,18 +229,109 @@ static void draw_stage_label(uint8_t y, uint8_t stage) {
     draw_center(y, stage_line);
 }
 
+static void draw_big_letter(uint8_t x, uint8_t y, uint8_t letter_offset) {
+    uint8_t row[2];
+    row[0] = (uint8_t)(LOGO_BASE + letter_offset);
+    row[1] = (uint8_t)(LOGO_BASE + letter_offset + 1u);
+    set_bkg_tiles(x, y, 2u, 1u, row);
+    row[0] = (uint8_t)(LOGO_BASE + letter_offset + 2u);
+    row[1] = (uint8_t)(LOGO_BASE + letter_offset + 3u);
+    set_bkg_tiles(x, (uint8_t)(y + 1u), 2u, 1u, row);
+}
+
+static void draw_wave_row(uint8_t y) {
+    uint8_t i;
+    for (i = 0u; i < BW_SCREEN_TILES_W; i++) {
+        bg_map[i] = (uint8_t)(DECO_BASE + ((i & 1u) ? DECO_WAVE_B : DECO_WAVE_A));
+    }
+    set_bkg_tiles(0u, y, BW_SCREEN_TILES_W, 1u, bg_map);
+}
+
+static void render_splash(void) {
+    static uint8_t splash_tick = 0u;
+    uint8_t i;
+    uint8_t pos;
+    uint8_t pos2;
+    uint8_t bright;
+    int8_t bob;
+
+    if (ui_last_scene != BW_SCENE_SPLASH) {
+        BGP_REG = BGP_INVERT;
+        clear_screen(BW_TILE_EMPTY);
+        draw_center(8u, "@BSUNTER");
+        draw_center(10u, "PRESENTS");
+        splash_tick = 0u;
+    }
+
+    /* Two horizontal shine bars at rows 4 and 13, with bright spots sliding
+     * left-to-right and right-to-left over the dither texture. */
+    for (i = 0u; i < BW_SCREEN_TILES_W; i++) bg_map[i] = (uint8_t)(DECO_BASE + DECO_DITHER);
+    set_bkg_tiles(0u, 4u, BW_SCREEN_TILES_W, 1u, bg_map);
+    set_bkg_tiles(0u, 13u, BW_SCREEN_TILES_W, 1u, bg_map);
+
+    pos = (uint8_t)((splash_tick >> 2) % BW_SCREEN_TILES_W);
+    pos2 = (uint8_t)(BW_SCREEN_TILES_W - 1u - pos);
+    bright = (uint8_t)(DECO_BASE + DECO_FILL);
+    set_bkg_tiles(pos, 4u, 1u, 1u, &bright);
+    set_bkg_tiles(pos2, 13u, 1u, 1u, &bright);
+
+    /* Bouncing 16x16 ship sprite, center-bottom. */
+    bob = bw_bob_table[splash_tick & 0x0Fu];
+    place_ship_sprite(
+        (uint8_t)(76u + DEVICE_SPRITE_PX_OFFSET_X),
+        (uint8_t)(116u + bob + DEVICE_SPRITE_PX_OFFSET_Y));
+    for (i = 4u; i < 40u; i++) hide_sprite(i);
+
+    splash_tick++;
+}
+
 static void render_title(void) {
+    static uint8_t title_tick = 0u;
+    static const uint8_t blackwater_off[10] = {
+        LOGO_B, LOGO_L, LOGO_A, LOGO_C, LOGO_K, LOGO_W, LOGO_A, LOGO_T, LOGO_E, LOGO_R
+    };
+    static const uint8_t rift_off[4] = {LOGO_R, LOGO_I, LOGO_F, LOGO_T};
     uint8_t i;
     uint8_t choices;
-    clear_screen(BW_TILE_EMPTY);
-    draw_center(2u, "BLACKWATER");
-    draw_center(4u, "RIFT");
-    choices = (uint8_t)(3u + (uint8_t)(bw_game.practice_unlocked || bw_game.highest_stage >= 2u));
+    uint8_t practice;
+    int8_t bob;
+
+    if (ui_last_scene != BW_SCENE_TITLE) {
+        BGP_REG = BGP_NORMAL;
+        clear_screen(BW_TILE_EMPTY);
+        draw_wave_row(0u);
+        draw_wave_row(17u);
+        for (i = 0u; i < 10u; i++) {
+            draw_big_letter((uint8_t)(i << 1), 2u, blackwater_off[i]);
+        }
+        for (i = 0u; i < 4u; i++) {
+            draw_big_letter((uint8_t)(6u + (i << 1)), 5u, rift_off[i]);
+        }
+        title_tick = 0u;
+    }
+
+    practice = (uint8_t)(bw_game.practice_unlocked || bw_game.highest_stage >= 2u);
+    choices = (uint8_t)(3u + practice);
     if (bw_game.boss_trial_unlocked) choices++;
     for (i = 0u; i < choices; i++) {
-        draw_marker((uint8_t)(8u + i), (uint8_t)(bw_game.title_choice == i));
-        draw_text(5u, (uint8_t)(8u + i), menu_label(i));
+        draw_marker((uint8_t)(9u + i), (uint8_t)(bw_game.title_choice == i));
+        draw_text(5u, (uint8_t)(9u + i), menu_label(i));
     }
+
+    if ((title_tick & 0x10u) == 0u) {
+        draw_center(15u, "PRESS START");
+    } else {
+        for (i = 0u; i < BW_SCREEN_TILES_W; i++) bg_map[i] = BW_TILE_EMPTY;
+        set_bkg_tiles(0u, 15u, BW_SCREEN_TILES_W, 1u, bg_map);
+    }
+
+    bob = bw_bob_table[title_tick & 0x0Fu];
+    place_ship_sprite(
+        (uint8_t)(132u + DEVICE_SPRITE_PX_OFFSET_X),
+        (uint8_t)(72u + bob + DEVICE_SPRITE_PX_OFFSET_Y));
+    for (i = 4u; i < 40u; i++) hide_sprite(i);
+
+    title_tick++;
 }
 
 static void render_options(void) {
@@ -337,8 +480,10 @@ static void render_ending(void) {
 static void render_frame(void) {
     uint8_t ui_scene;
     uint8_t ui_dirty;
+    uint8_t ui_animated;
 
     ui_scene = (uint8_t)(bw_game.scene != BW_SCENE_PLAY && bw_game.scene != BW_SCENE_PAUSE);
+    ui_animated = (uint8_t)(bw_game.scene == BW_SCENE_SPLASH || bw_game.scene == BW_SCENE_TITLE);
     ui_dirty = (uint8_t)(
         bw_game.scene != ui_last_scene ||
         bw_game.title_choice != ui_last_choice ||
@@ -355,14 +500,15 @@ static void render_frame(void) {
         bw_game.scene == BW_SCENE_PASSWORD ||
         bw_game.score != ui_last_score);
 
-    if (ui_scene && !ui_dirty) return;
+    if (ui_scene && !ui_dirty && !ui_animated) return;
 
-    if (ui_scene) {
+    if (ui_scene && !ui_animated) {
         uint8_t i;
         for (i = 0u; i < 40u; i++) hide_sprite(i);
     }
 
-    if (bw_game.scene == BW_SCENE_TITLE) render_title();
+    if (bw_game.scene == BW_SCENE_SPLASH) render_splash();
+    else if (bw_game.scene == BW_SCENE_TITLE) render_title();
     else if (bw_game.scene == BW_SCENE_OPTIONS) render_options();
     else if (bw_game.scene == BW_SCENE_STAGE_SELECT) render_stage_select();
     else if (bw_game.scene == BW_SCENE_STAGE_INTRO) render_intro();
@@ -436,8 +582,9 @@ static void play_sfx(uint8_t sfx) {
 }
 
 static uint8_t current_music_track(void) {
-    if (bw_game.scene == BW_SCENE_TITLE || bw_game.scene == BW_SCENE_OPTIONS ||
-        bw_game.scene == BW_SCENE_PASSWORD || bw_game.scene == BW_SCENE_STAGE_SELECT) return 1u;
+    if (bw_game.scene == BW_SCENE_SPLASH || bw_game.scene == BW_SCENE_TITLE ||
+        bw_game.scene == BW_SCENE_OPTIONS || bw_game.scene == BW_SCENE_PASSWORD ||
+        bw_game.scene == BW_SCENE_STAGE_SELECT) return 1u;
     if (bw_game.scene == BW_SCENE_GAME_OVER) return 11u;
     if (bw_game.scene == BW_SCENE_ENDING) return 10u;
     if (bw_game.boss_spawned) {
@@ -506,6 +653,8 @@ void main(void) {
     WX_REG = 7u;
     init_sound();
     bw_init();
+    bw_game.scene = BW_SCENE_SPLASH;
+    bw_game.splash_timer = 180u;
     install_hud_window();
     render_frame();
     DISPLAY_ON;
