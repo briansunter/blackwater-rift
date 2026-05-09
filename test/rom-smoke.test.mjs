@@ -74,10 +74,9 @@ test("implementation uses fixed-size object pool and advertises the specificatio
   assert.match(logic, /RIFT HEART/);
   assert.match(logic, /DOCKMAW BARGE/);
   assert.match(logic, /BLACKWATER CORE/);
-  assert.match(logic, /BW_POD_ATTACHED_FRONT/);
-  assert.match(logic, /BW_POD_CORE_CHAIN/);
-  assert.match(logic, /BW_POD_ATTACHED_REAR && \(bw_game\.frame & 31u\)/);
-  assert.match(logic, /BW_POD_CORE_GUARD && \(o->flags & BW_FLAG_HEAVY\)/);
+  assert.match(logic, /detonate_bomb/);
+  assert.match(logic, /BW_PICKUP_BOMB/);
+  assert.doesNotMatch(logic, /BW_POD_/);
   assert.match(logic, /bw_make_password/);
   assert.match(logic, /BW_DIFFICULTY_CADET/);
   assert.match(main, /BLACKWATER/);

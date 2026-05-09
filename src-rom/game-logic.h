@@ -80,24 +80,6 @@ enum BWWeapon {
     BW_WEAPON_SPARK
 };
 
-enum BWPodState {
-    BW_POD_ATTACHED_FRONT = 0,
-    BW_POD_ATTACHED_REAR,
-    BW_POD_LAUNCHED,
-    BW_POD_DETACHED,
-    BW_POD_RETURNING,
-    BW_POD_DISABLED
-};
-
-enum BWPodUpgrade {
-    BW_POD_CORE_NONE = 0,
-    BW_POD_CORE_SPIKE,
-    BW_POD_CORE_LENS,
-    BW_POD_CORE_GUARD,
-    BW_POD_CORE_PULSE,
-    BW_POD_CORE_CHAIN
-};
-
 enum BWPickupType {
     BW_PICKUP_WEAPON_N = 0,
     BW_PICKUP_WEAPON_F,
@@ -108,7 +90,7 @@ enum BWPickupType {
     BW_PICKUP_SPEED,
     BW_PICKUP_SCORE,
     BW_PICKUP_SHIELD,
-    BW_PICKUP_POD_CORE,
+    BW_PICKUP_BOMB,
     BW_PICKUP_1UP,
     BW_PICKUP_RIFT_MEDAL
 };
@@ -219,10 +201,7 @@ typedef struct BWGame {
     uint8_t weapon_power;
     uint8_t speed_level;
     uint8_t shield;
-    uint8_t pod_state;
-    uint8_t pod_mount;
-    uint8_t pod_upgrade;
-    uint8_t pod_disabled_timer;
+    uint8_t bombs;
 
     uint8_t charge_frames;
     uint8_t charge_pinged;
@@ -260,7 +239,6 @@ typedef struct BWGame {
     char password[BW_PASSWORD_LEN + 1u];
 
     BWHandle player;
-    BWHandle pod;
     BWHandle boss;
 } BWGame;
 
@@ -292,7 +270,6 @@ uint8_t bw_boss_health_segments(void) BW_BANKED;
 
 const char *bw_boss_name(uint8_t boss) BW_BANKED;
 const char *bw_weapon_name(uint8_t weapon) BW_BANKED;
-const char *bw_pod_upgrade_name(uint8_t upgrade) BW_BANKED;
 
 #ifndef __SDCC
 uint8_t bw_current_music_track(void) BW_BANKED;

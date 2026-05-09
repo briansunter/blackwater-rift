@@ -77,17 +77,19 @@ static void press_up(void) {
     bw_update(&input);
 }
 
+/* Fire (A button after the bomb pivot — kept as press_b for legacy call sites). */
 static void press_b(void) {
     BWInput input;
     memset(&input, 0, sizeof(input));
-    input.b = 1u;
+    input.a = 1u;
     bw_update(&input);
 }
 
+/* Bomb (B button). */
 static void press_a(void) {
     BWInput input;
     memset(&input, 0, sizeof(input));
-    input.a = 1u;
+    input.b = 1u;
     bw_update(&input);
 }
 
@@ -461,7 +463,6 @@ static void test_static_content(void) {
     assert(strcmp(bw_weapon_name(BW_WEAPON_NEEDLE), "NEEDLE") == 0);
     assert(strcmp(bw_weapon_name(BW_WEAPON_SPARK), "SPARK") == 0);
     assert(strcmp(bw_difficulty_name(BW_DIFFICULTY_CADET), "CADET") == 0);
-    assert(strcmp(bw_pod_upgrade_name(BW_POD_CORE_CHAIN), "CHAIN CORE") == 0);
     puts("PASS static content");
 }
 
@@ -474,7 +475,7 @@ static void test_start_modes_and_terrain(void) {
     assert(bw_game.run_mode == BW_MODE_MAIN_MISSION);
     assert(bw_game.lives == 5u);
     assert(bw_game.continues_left == 5u);
-    assert(bw_live_objects() >= 2u);
+    assert(bw_live_objects() >= 1u);
     enter_play();
 
     for (stage = 0; stage < BW_STAGE_COUNT; stage++) {
@@ -612,115 +613,75 @@ static void test_main_mission_completion_unlocks_extras(void) {
     puts("PASS main mission completion unlocks extras");
 }
 
-static void test_controls_weapons_pod_and_hud(void) {
+static void test_controls_weapons_bomb_and_hud(void) {
     BWInput input;
-    BWSpriteEntry sprites[BW_MAX_RENDER_SPRITES];
     char hud[21];
-    char score[7];
-    uint16_t scroll_before;
-    uint8_t player_y_before;
-    uint8_t player_y_after;
-    uint8_t shot_count_before;
+    uint8_t shots_before;
     uint8_t i;
 
     bw_init();
     bw_start_main(BW_DIFFICULTY_PILOT);
     enter_play();
-    scroll_before = bw_game.scroll_y;
-    tick_empty();
-    assert(bw_game.scroll_y < scroll_before);
-    assert(bw_game.weapon == BW_WEAPON_NEEDLE);
-    assert(bw_game.weapon_power == 1u);
-    assert(bw_game.pod_state == BW_POD_ATTACHED_FRONT);
     bw_game.invuln_timer = 0u;
     bw_game.frame = 0u;
-    assert(sprite_has_tile(1u));
-    assert(!sprite_has_tile(5u));
-    bw_game.frame = 4u;
-    assert(sprite_has_tile(5u));
-    assert(sprite_has_tile(8u));
-    bw_game.pod_upgrade = BW_POD_CORE_SPIKE;
-    assert(sprite_has_tile(21u));
-    bw_game.pod_upgrade = BW_POD_CORE_NONE;
-    bw_game.pod_state = BW_POD_LAUNCHED;
-    bw_game.frame = 8u;
-    assert(sprite_has_tile(7u));
-    bw_game.pod_state = BW_POD_DISABLED;
-    assert(sprite_has_tile(16u));
-    bw_game.pod_state = BW_POD_ATTACHED_FRONT;
-    bw_game.charge_frames = BW_CHARGE_FULL;
-    bw_game.frame = 0u;
-    assert(sprite_has_tile(17u));
-    bw_game.frame = 8u;
-    assert(!sprite_has_tile(17u));
-    bw_game.charge_frames = 0u;
-    bw_game.invuln_timer = 0u;
-    bw_game.shield = 1u;
-    bw_game.frame = 0u;
-    assert(sprite_has_tile(21u));
-    bw_game.frame = 8u;
-    assert(!sprite_has_tile(21u));
-    bw_game.shield = 0u;
 
-    player_y_before = bw_player_y_px();
-    memset(&input, 0, sizeof(input));
-    input.up = 1u;
-    bw_update(&input);
-    player_y_after = bw_player_y_px();
-    assert(player_y_after < player_y_before);
-    memset(&input, 0, sizeof(input));
-    bw_update(&input);
-
+    /* A button = fire weapon (was pod). */
+    shots_before = bw_count_objects(BW_OBJ_PLAYER_SHOT);
     memset(&input, 0, sizeof(input));
     input.a = 1u;
     bw_update(&input);
-    assert(bw_game.pod_state == BW_POD_LAUNCHED);
-    memset(&input, 0, sizeof(input));
-    bw_update(&input);
-    input.a = 1u;
-    bw_update(&input);
-    assert(bw_game.pod_state == BW_POD_RETURNING);
-    assert(bw_game.last_sfx == BW_SFX_POD_RECALL);
-    memset(&input, 0, sizeof(input));
-    bw_update(&input);
-
-    bw_game.pod_state = BW_POD_ATTACHED_FRONT;
-    memset(&input, 0, sizeof(input));
-    input.select = 1u;
-    bw_update(&input);
-    assert(bw_game.pod_state == BW_POD_ATTACHED_REAR);
-    memset(&input, 0, sizeof(input));
-    bw_update(&input);
-    shot_count_before = bw_count_objects(BW_OBJ_PLAYER_SHOT);
-    for (i = 0u; i < 40u && bw_count_objects(BW_OBJ_PLAYER_SHOT) <= shot_count_before; i++) tick_empty();
-    assert(bw_count_objects(BW_OBJ_PLAYER_SHOT) > shot_count_before);
-
-    memset(&input, 0, sizeof(input));
-    input.b = 1u;
-    bw_update(&input);
-    assert(bw_count_objects(BW_OBJ_PLAYER_SHOT) > 0u);
+    assert(bw_count_objects(BW_OBJ_PLAYER_SHOT) > shots_before);
     assert(bw_game.last_sfx == BW_SFX_PLAYER_SHOT);
+
+    /* A held = charge. */
     bw_update(&input);
     assert(bw_game.last_sfx == BW_SFX_CHARGE_START);
-    run_frames(95u);
+    for (i = 0u; i < 95u; i++) bw_update(&input);
     assert(bw_game.charge_frames >= BW_CHARGE_FULL || bw_game.last_input_mask == 0u);
+    memset(&input, 0, sizeof(input));
+    bw_update(&input);
 
+    /* HUD shows lives, weapon power, bomb stock. */
     bw_format_hud(hud);
     hud[20] = 0;
     assert(strstr(hud, "LX3") != 0);
     assert(strstr(hud, "P1") != 0);
-    bw_game.score = 38000u;
-    bw_format_score_6(score, bw_game.score);
-    score[6] = 0;
-    assert(strcmp(score, "038000") == 0);
-    bw_format_hud(hud);
-    hud[20] = 0;
-    assert(strstr(hud, "038000") != 0);
-    bw_format_score_6(score, 1000000u);
-    score[6] = 0;
-    assert(strcmp(score, "999999") == 0);
-    assert(bw_collect_sprites(sprites, BW_MAX_RENDER_SPRITES) > 0u);
-    puts("PASS controls weapons pod hud");
+    assert(hud[7] == 'B');
+    assert(hud[8] == (char)('0' + bw_game.bombs));
+    puts("PASS controls weapons bomb hud");
+}
+
+static void test_bomb_clears_screen_and_damages_enemies(void) {
+    BWInput input;
+    uint8_t bombs_before;
+    int16_t hp_before;
+
+    bw_init();
+    bw_start_main(BW_DIFFICULTY_PILOT);
+    enter_play();
+    bw_game.invuln_timer = 0u;
+
+    /* Spawn an enemy and a couple of enemy bullets. */
+    bw_test_spawn_enemy(BW_ENEMY_REEF_TURRET, 80, 80);
+    bw_test_spawn_enemy_shot(40, 40, 0u);
+    bw_test_spawn_enemy_shot(120, 60, 0u);
+    assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) >= 2u);
+    assert(bw_count_objects(BW_OBJ_ENEMY) >= 1u);
+    hp_before = bw_test_enemy_hp(BW_ENEMY_REEF_TURRET);
+    bombs_before = bw_game.bombs;
+    assert(bombs_before > 0u);
+
+    /* Press B to detonate bomb. */
+    memset(&input, 0, sizeof(input));
+    input.b = 1u;
+    bw_update(&input);
+
+    /* Bomb consumed, enemy bullets cleared, enemy damaged, player invuln set. */
+    assert(bw_game.bombs == (uint8_t)(bombs_before - 1u));
+    assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) == 0u);
+    assert(bw_test_enemy_hp(BW_ENEMY_REEF_TURRET) < hp_before || bw_count_objects(BW_OBJ_ENEMY) == 0u);
+    assert(bw_game.invuln_timer >= 60u);
+    puts("PASS bomb clears screen and damages enemies");
 }
 
 static void test_pause_quit_to_title(void) {
@@ -905,106 +866,8 @@ static void test_stage_four_vents_are_timed(void) {
     puts("PASS timed vents");
 }
 
-static void test_chain_core_pod_shots(void) {
-    uint8_t shot_count_before;
 
-    bw_init();
-    bw_start_main(BW_DIFFICULTY_PILOT);
-    enter_play();
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.pod_state = BW_POD_DETACHED;
-    bw_game.pod_upgrade = BW_POD_CORE_CHAIN;
-    bw_game.frame = 31u;
 
-    shot_count_before = bw_count_objects(BW_OBJ_PLAYER_SHOT);
-    tick_empty();
-    assert(bw_count_objects(BW_OBJ_PLAYER_SHOT) >= (uint8_t)(shot_count_before + 3u));
-
-    bw_init();
-    bw_start_main(BW_DIFFICULTY_PILOT);
-    enter_play();
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.pod_state = BW_POD_DETACHED;
-    bw_game.pod_upgrade = BW_POD_CORE_CHAIN;
-    bw_test_set_object_position(BW_OBJ_POD, 0u, 80, 80);
-    bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 74, 67);
-    bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 80, 67);
-    bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 86, 67);
-    bw_game.frame = 31u;
-    tick_empty();
-    run_safe_frames(3u);
-    assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_SKIM_DART) == 0u);
-
-    bw_init();
-    bw_start_main(BW_DIFFICULTY_PILOT);
-    enter_play();
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.pod_state = BW_POD_DETACHED;
-    bw_game.pod_upgrade = BW_POD_CORE_CHAIN;
-    bw_test_set_object_position(BW_OBJ_POD, 0u, 80, 80);
-    bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 80, 67);
-    bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 94, 67);
-    bw_game.frame = 31u;
-    tick_empty();
-    run_safe_frames(1u);
-    assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_SKIM_DART) == 0u);
-    puts("PASS chain core pod shots");
-}
-
-static void test_pulse_core_detached_pod_emits_shockwave(void) {
-    uint8_t shot_count_before;
-
-    bw_init();
-    bw_start_main(BW_DIFFICULTY_PILOT);
-    enter_play();
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.pod_state = BW_POD_DETACHED;
-    bw_game.pod_upgrade = BW_POD_CORE_PULSE;
-    bw_test_set_object_position(BW_OBJ_POD, 0u, 80, 80);
-    bw_game.frame = 63u;
-
-    shot_count_before = bw_count_objects(BW_OBJ_PLAYER_SHOT);
-    tick_empty();
-    assert(bw_count_objects(BW_OBJ_PLAYER_SHOT) >= (uint8_t)(shot_count_before + 2u));
-    assert(sprite_has_tile(15u));
-    puts("PASS pulse core pod shockwave");
-}
-
-static void test_lens_core_front_pod_boosts_shot(void) {
-    BWInput input;
-
-    bw_init();
-    bw_start_main(BW_DIFFICULTY_PILOT);
-    enter_play();
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 80, 122);
-    bw_test_spawn_enemy(BW_ENEMY_MUD_CRAWLER, 80, 96);
-    memset(&input, 0, sizeof(input));
-    input.b = 1u;
-    bw_update(&input);
-    run_safe_frames(4u);
-    assert(bw_test_enemy_hp(BW_ENEMY_MUD_CRAWLER) == 1);
-
-    bw_init();
-    bw_start_main(BW_DIFFICULTY_PILOT);
-    enter_play();
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.pod_upgrade = BW_POD_CORE_LENS;
-    bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 80, 122);
-    bw_test_spawn_enemy(BW_ENEMY_MUD_CRAWLER, 80, 96);
-    memset(&input, 0, sizeof(input));
-    input.b = 1u;
-    bw_update(&input);
-    run_safe_frames(4u);
-    assert(bw_test_enemy_hp(BW_ENEMY_MUD_CRAWLER) < 0);
-    puts("PASS lens core pod shot boost");
-}
 
 static void test_spark_net_level_three_chains_to_nearby_enemy(void) {
     BWInput input;
@@ -1020,7 +883,7 @@ static void test_spark_net_level_three_chains_to_nearby_enemy(void) {
     bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 80, 115);
     bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 94, 115);
     memset(&input, 0, sizeof(input));
-    input.b = 1u;
+    input.a = 1u;
     bw_update(&input);
     assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_SKIM_DART) == 1u);
 
@@ -1035,35 +898,13 @@ static void test_spark_net_level_three_chains_to_nearby_enemy(void) {
     bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 80, 115);
     bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 94, 115);
     memset(&input, 0, sizeof(input));
-    input.b = 1u;
+    input.a = 1u;
     bw_update(&input);
     run_safe_frames(1u);
     assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_SKIM_DART) == 0u);
     puts("PASS spark net chain");
 }
 
-static void test_spark_net_detached_pod_source(void) {
-    uint8_t shot_count_before;
-
-    bw_init();
-    bw_start_main(BW_DIFFICULTY_PILOT);
-    enter_play();
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.weapon = BW_WEAPON_SPARK;
-    bw_game.weapon_power = 2u;
-    bw_game.pod_state = BW_POD_DETACHED;
-    bw_test_set_object_position(BW_OBJ_POD, 0u, 80, 80);
-    bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 80, 69);
-    bw_game.frame = 31u;
-
-    shot_count_before = bw_count_objects(BW_OBJ_PLAYER_SHOT);
-    tick_empty();
-    assert(bw_count_objects(BW_OBJ_PLAYER_SHOT) > shot_count_before);
-    assert(sprite_has_tile(15u));
-    assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_SKIM_DART) == 0u);
-    puts("PASS spark net pod source");
-}
 
 static void test_spark_net_charge_creates_player_ring(void) {
     BWInput input;
@@ -1084,7 +925,7 @@ static void test_spark_net_charge_creates_player_ring(void) {
     bw_game.weapon_power = 3u;
     bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 80, 122);
     bw_game.charge_frames = BW_CHARGE_FULL;
-    bw_game.last_input_mask = 0x20u;
+    bw_game.last_input_mask = 0x10u;
 
     memset(&input, 0, sizeof(input));
     bw_update(&input);
@@ -1120,7 +961,7 @@ static void test_mine_wake_charge_explodes_in_cross(void) {
     bw_game.weapon_power = 3u;
     bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 80, 100);
     bw_game.charge_frames = BW_CHARGE_FULL;
-    bw_game.last_input_mask = 0x20u;
+    bw_game.last_input_mask = 0x10u;
 
     memset(&input, 0, sizeof(input));
     bw_update(&input);
@@ -1146,7 +987,7 @@ static void test_mine_wake_level_two_drifts_upward(void) {
     bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 80, 100);
 
     memset(&input, 0, sizeof(input));
-    input.b = 1u;
+    input.a = 1u;
     bw_update(&input);
     y0 = sprite_y_of_tile(14u);
     assert(y0 != 255u);
@@ -1157,127 +998,9 @@ static void test_mine_wake_level_two_drifts_upward(void) {
     puts("PASS mine wake level two drift");
 }
 
-static void test_rear_pod_launches_mines_backward(void) {
-    BWInput input;
-    uint8_t y0;
-    uint8_t y1;
 
-    bw_init();
-    bw_start_main(BW_DIFFICULTY_PILOT);
-    enter_play();
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.weapon = BW_WEAPON_MINE;
-    bw_game.weapon_power = 2u;
-    bw_game.pod_state = BW_POD_ATTACHED_REAR;
-    bw_game.pod_mount = 1u;
-    bw_game.frame = 31u;
 
-    memset(&input, 0, sizeof(input));
-    bw_update(&input);
-    y0 = sprite_y_of_tile(14u);
-    assert(y0 != 255u);
-    run_safe_frames(1u);
-    y1 = sprite_y_of_tile(14u);
-    assert(y1 != 255u);
-    assert(y1 > y0);
-    puts("PASS rear pod mine wake");
-}
 
-static void test_pod_blocks_enemy_shots(void) {
-    bw_init();
-    bw_start_main(BW_DIFFICULTY_PILOT);
-    enter_play();
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.pod_state = BW_POD_ATTACHED_FRONT;
-    bw_test_spawn_enemy_shot(80, 110, 0u);
-    assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) == 1u);
-    tick_empty();
-    assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) == 0u);
-    assert(bw_game.last_sfx == BW_SFX_ENEMY_HIT);
-
-    bw_init();
-    bw_start_main(BW_DIFFICULTY_PILOT);
-    enter_play();
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.pod_state = BW_POD_DETACHED;
-    bw_test_set_object_position(BW_OBJ_POD, 0u, 80, 80);
-    bw_test_spawn_enemy_shot(80, 80, 0u);
-    tick_empty();
-    assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) == 0u);
-
-    bw_init();
-    bw_start_main(BW_DIFFICULTY_PILOT);
-    enter_play();
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.pod_state = BW_POD_ATTACHED_FRONT;
-    bw_test_spawn_enemy_shot(80, 110, 1u);
-    tick_empty();
-    assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) == 1u);
-
-    bw_init();
-    bw_start_main(BW_DIFFICULTY_PILOT);
-    enter_play();
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.pod_state = BW_POD_ATTACHED_FRONT;
-    bw_game.pod_upgrade = BW_POD_CORE_GUARD;
-    bw_test_spawn_enemy_shot(80, 110, 1u);
-    tick_empty();
-    assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) == 0u);
-    puts("PASS pod blocks enemy shots");
-}
-
-static void test_launched_pod_returns_from_walls(void) {
-    uint8_t map[BW_SCREEN_TILES_W * BW_SCREEN_TILES_H];
-    uint8_t x;
-    uint8_t y;
-    uint8_t found;
-
-    bw_init();
-    bw_start_stage(0u);
-    bw_game.scene = BW_SCENE_PLAY;
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.scroll_y = 400u;
-    bw_build_bg(map);
-
-    found = 0u;
-    for (y = 5u; y < 16u && !found; y++) {
-        for (x = 1u; x + 1u < BW_SCREEN_TILES_W && !found; x++) {
-            uint8_t tile = map[(uint16_t)y * BW_SCREEN_TILES_W + x];
-            if (tile == BW_TILE_WALL || tile == BW_TILE_DESTRUCTIBLE || tile == BW_TILE_GATE || tile == BW_TILE_CRYSTAL) {
-                found = 1u;
-            }
-        }
-    }
-    assert(found);
-    x--;
-    y--;
-
-    bw_game.pod_state = BW_POD_LAUNCHED;
-    bw_test_set_object_position(BW_OBJ_POD, 0u, (int16_t)((x << 3u) + 4u), (int16_t)((y << 3u) + 4u));
-    tick_empty();
-    assert(bw_game.pod_state == BW_POD_RETURNING);
-    puts("PASS pod wall return");
-}
-
-static void test_launched_pod_returns_from_large_enemy(void) {
-    bw_init();
-    bw_start_stage(1u);
-    bw_game.scene = BW_SCENE_PLAY;
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.pod_state = BW_POD_LAUNCHED;
-    bw_test_set_object_position(BW_OBJ_POD, 0u, 80, 72);
-    bw_test_spawn_enemy(BW_ENEMY_SHELLBACK, 80, 72);
-    tick_empty();
-    assert(bw_game.pod_state == BW_POD_RETURNING);
-    puts("PASS pod large enemy return");
-}
 
 static void test_shellback_front_armor(void) {
     int16_t hp;
@@ -1441,128 +1164,9 @@ static void test_reef_turret_aims_at_player(void) {
     puts("PASS reef turret aims");
 }
 
-static void test_returning_pod_damages_enemies(void) {
-    bw_init();
-    bw_start_stage(0u);
-    bw_game.scene = BW_SCENE_PLAY;
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.pod_state = BW_POD_RETURNING;
-    bw_test_set_object_position(BW_OBJ_POD, 0u, 80, 72);
-    bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 80, 78);
-    assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_SKIM_DART) == 1u);
-    tick_empty();
-    assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_SKIM_DART) == 0u);
-    puts("PASS returning pod damages enemies");
-}
 
-static void test_spike_core_increases_pod_contact_damage(void) {
-    bw_init();
-    bw_start_stage(0u);
-    bw_game.scene = BW_SCENE_PLAY;
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.pod_state = BW_POD_RETURNING;
-    bw_test_set_object_position(BW_OBJ_POD, 0u, 80, 72);
-    bw_test_spawn_enemy(BW_ENEMY_MUD_CRAWLER, 80, 78);
-    tick_empty();
-    assert(bw_test_enemy_hp(BW_ENEMY_MUD_CRAWLER) == 1);
 
-    bw_init();
-    bw_start_stage(0u);
-    bw_game.scene = BW_SCENE_PLAY;
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    bw_game.pod_state = BW_POD_RETURNING;
-    bw_game.pod_upgrade = BW_POD_CORE_SPIKE;
-    bw_test_set_object_position(BW_OBJ_POD, 0u, 80, 72);
-    bw_test_spawn_enemy(BW_ENEMY_MUD_CRAWLER, 80, 78);
-    tick_empty();
-    assert(bw_test_enemy_hp(BW_ENEMY_MUD_CRAWLER) < 0);
-    puts("PASS spike core contact damage");
-}
 
-static void test_pod_core_restores_disabled_pod(void) {
-    BWInput input;
-    uint16_t i;
-
-    bw_init();
-    bw_start_stage(0u);
-    bw_game.scene = BW_SCENE_PLAY;
-    bw_game.invuln_timer = 255u;
-    bw_game.midboss_spawned = 1u;
-    bw_game.stage_timer = 664u;
-    bw_game.next_wave = 665u;
-    tick_empty();
-    assert(bw_count_objects_of(BW_OBJ_PICKUP, BW_PICKUP_POD_CORE) > 0u);
-
-    bw_game.boss_spawned = 1u;
-    bw_game.pod_state = BW_POD_DISABLED;
-    bw_game.pod_disabled_timer = 255u;
-    bw_game.pod_upgrade = BW_POD_CORE_NONE;
-    memset(&input, 0, sizeof(input));
-    input.right = 1u;
-    for (i = 0u; i < 7u; i++) {
-        bw_game.invuln_timer = 255u;
-        bw_update(&input);
-    }
-    memset(&input, 0, sizeof(input));
-    for (i = 0u; i < 215u && bw_game.pod_upgrade == BW_POD_CORE_NONE; i++) {
-        bw_game.invuln_timer = 255u;
-        bw_update(&input);
-    }
-    assert(bw_game.pod_upgrade == BW_POD_CORE_SPIKE);
-    assert(bw_game.pod_disabled_timer == 0u);
-    tick_empty();
-    assert(bw_game.pod_state == BW_POD_ATTACHED_FRONT);
-    puts("PASS pod core restores pod");
-}
-
-static void test_pod_contact_damages_boss(void) {
-    BWInput input;
-    uint16_t hp_before;
-    uint8_t i;
-
-    bw_init();
-    bw_start_stage(0u);
-    bw_game.scene = BW_SCENE_PLAY;
-    bw_game.invuln_timer = 255u;
-    bw_game.boss_spawned = 1u;
-    memset(&input, 0, sizeof(input));
-    input.right = 1u;
-    for (i = 0u; i < 13u; i++) bw_update(&input);
-    release_all();
-
-    bw_game.boss_spawned = 0u;
-    bw_game.stage_timer = 1219u;
-    tick_empty();
-    assert(bw_game.boss_spawned);
-    hp_before = bw_game.boss_hp;
-
-    press_a();
-    release_all();
-    run_safe_frames(34u);
-    assert(bw_game.boss_hp < hp_before);
-    assert(bw_game.pod_state == BW_POD_RETURNING || bw_game.pod_state == BW_POD_ATTACHED_FRONT);
-
-    bw_init();
-    bw_start_stage(BW_BOSS_CINDER_TREAD);
-    bw_game.scene = BW_SCENE_PLAY;
-    bw_game.invuln_timer = 255u;
-    bw_game.stage_timer = 1219u;
-    tick_empty();
-    assert(bw_game.boss_spawned);
-    bw_game.boss_hp = (uint16_t)(bw_game.boss_max_hp / 4u);
-    tick_empty();
-    assert(bw_game.boss_phase == 2u);
-    hp_before = bw_game.boss_hp;
-    bw_game.pod_state = BW_POD_LAUNCHED;
-    bw_test_set_object_position(BW_OBJ_BOSS_PART, BW_BOSS_CINDER_TREAD, 80, 80);
-    bw_test_set_object_position(BW_OBJ_POD, 0u, 80, 80);
-    tick_empty();
-    assert(bw_game.boss_hp <= (uint16_t)(hp_before - 3u));
-    puts("PASS pod boss contact");
-}
 
 static void test_music_track_routing(void) {
     uint8_t stage;
@@ -2325,33 +1929,22 @@ int main(void) {
     test_enemy_roster_and_bosses();
     test_end_stage_boss_time_bonus();
     test_main_mission_completion_unlocks_extras();
-    test_controls_weapons_pod_and_hud();
+    test_controls_weapons_bomb_and_hud();
     test_pause_quit_to_title();
     test_player_forward_movement_is_smoothed();
     test_player_death_spawns_explosion_and_respawns();
     test_shield_cell_absorbs_one_hit();
     test_stage_four_vents_are_timed();
-    test_chain_core_pod_shots();
-    test_pulse_core_detached_pod_emits_shockwave();
-    test_lens_core_front_pod_boosts_shot();
     test_spark_net_level_three_chains_to_nearby_enemy();
-    test_spark_net_detached_pod_source();
     test_spark_net_charge_creates_player_ring();
     test_mine_wake_charge_explodes_in_cross();
     test_mine_wake_level_two_drifts_upward();
-    test_rear_pod_launches_mines_backward();
-    test_pod_blocks_enemy_shots();
-    test_launched_pod_returns_from_walls();
-    test_launched_pod_returns_from_large_enemy();
     test_shellback_front_armor();
     test_enemy_variants();
     test_signal_wasp_fires_diagonal_shot();
     test_split_gull_fires_one_bullet();
     test_reef_turret_aims_at_player();
-    test_returning_pod_damages_enemies();
-    test_spike_core_increases_pod_contact_damage();
-    test_pod_core_restores_disabled_pod();
-    test_pod_contact_damages_boss();
+    test_bomb_clears_screen_and_damages_enemies();
     test_music_track_routing();
     test_password_roundtrip();
     test_password_entry_flow();

@@ -117,14 +117,6 @@ static const char *const weapon_names[BW_WEAPON_COUNT] = {
     "SPARK"
 };
 
-static const char *const pod_upgrade_names[6] = {
-    "NONE",
-    "SPIKE CORE",
-    "LENS CORE",
-    "GUARD CORE",
-    "PULSE CORE",
-    "CHAIN CORE"
-};
 #endif
 
 static const uint8_t enemy_hp[BW_ENEMY_TYPE_COUNT] = {
@@ -150,6 +142,7 @@ static void spawn_pickup(uint8_t pickup, int16_t x, int16_t y);
 static BWHandle spawn_enemy(uint8_t type, int16_t x, int16_t y, int8_t pattern);
 static void fire_enemy_shot(int16_t x, int16_t y, int16_t vx, int16_t vy, uint8_t heavy);
 static void start_boss_trial_stage(uint8_t stage);
+static void detonate_bomb(void);
 
 static uint8_t edge_pressed(uint8_t mask, uint8_t bit) {
     return (uint8_t)(((mask & bit) != 0u) && ((bw_game.last_input_mask & bit) == 0u));
@@ -171,11 +164,11 @@ static uint8_t input_mask(const BWInput *input) {
 }
 
 static uint8_t fire_bit(void) {
-    return (bw_game.button_layout == BW_LAYOUT_ALTERNATE) ? 0x10u : 0x20u;
+    return (bw_game.button_layout == BW_LAYOUT_ALTERNATE) ? 0x20u : 0x10u;
 }
 
 static uint8_t pod_bit(void) {
-    return (bw_game.button_layout == BW_LAYOUT_ALTERNATE) ? 0x20u : 0x10u;
+    return (bw_game.button_layout == BW_LAYOUT_ALTERNATE) ? 0x10u : 0x20u;
 }
 
 static int32_t clamp_fix_i32(int32_t value, uint8_t lo, uint8_t hi) {
@@ -584,7 +577,6 @@ static void player_hit(void) {
     if (bw_game.speed_level) bw_game.speed_level--;
     p = pos_of(bw_game.player);
     if (p != 0) spawn_explosion((int16_t)(p->x >> BW_FP_SHIFT), (int16_t)(p->y >> BW_FP_SHIFT));
-    bw_game.pod_upgrade = BW_POD_CORE_NONE;
     bw_game.player_dead = 1u;
     bw_game.respawn_timer = 72u;
     set_sfx(BW_SFX_PLAYER_DEATH);
@@ -657,6 +649,38 @@ static void damage_entity(BWHandle entity, int16_t damage) {
     }
 }
 
+static void detonate_bomb(void) {
+    uint8_t i;
+    if (bw_game.bombs == 0u) return;
+    bw_game.bombs--;
+    for (i = 0u; i < BW_POOL_CAP; i++) {
+        if (!bw_pool_alive[i]) continue;
+        {
+            BWObject *o = &bw_pool[i].obj;
+            BWHandle h = BW_MAKE_HANDLE(i, bw_pool_gen[i]);
+            if (o->type == BW_OBJ_ENEMY_SHOT) {
+                bw_pool_despawn(h);
+            } else if (o->type == BW_OBJ_ENEMY || o->type == BW_OBJ_BOSS_PART) {
+                damage_entity(h, 4);
+            }
+        }
+    }
+    {
+        BWPosition *pp = pos_of(bw_game.player);
+        if (pp != 0) {
+            int16_t cx = (int16_t)(pp->x >> BW_FP_SHIFT);
+            int16_t cy = (int16_t)(pp->y >> BW_FP_SHIFT);
+            spawn_explosion(cx, cy);
+            spawn_explosion((int16_t)(cx - 16), cy);
+            spawn_explosion((int16_t)(cx + 16), cy);
+            spawn_explosion(cx, (int16_t)(cy - 16));
+            spawn_explosion(cx, (int16_t)(cy + 16));
+        }
+    }
+    if (bw_game.invuln_timer < 60u) bw_game.invuln_timer = 60u;
+    set_sfx(BW_SFX_BOSS_DAMAGE);
+}
+
 static void spawn_player_shot(int16_t x, int16_t y, int16_t vx, int16_t vy, uint8_t power, uint8_t flags, uint8_t tile) {
     BWHandle e;
     e = spawn_object(BW_OBJ_PLAYER_SHOT, bw_game.weapon, x, y, vx, vy, power, tile, 5u, 5u);
@@ -664,20 +688,6 @@ static void spawn_player_shot(int16_t x, int16_t y, int16_t vx, int16_t vy, uint
         BWObject *o = obj_of(e);
         o->flags = flags;
         o->timer = (flags & BW_FLAG_MINE) ? 61u : 90u;
-    }
-}
-
-static void fire_pod_shot(int16_t x, int16_t y, int16_t vy) {
-    if (bw_game.weapon == BW_WEAPON_MINE) {
-        spawn_player_shot(x, y, 0, vy, 2u, BW_FLAG_MINE, 14u);
-    } else if (bw_game.weapon == BW_WEAPON_SPARK) {
-        spawn_player_shot(x, y, 0, vy, (uint8_t)(1u + bw_game.weapon_power), BW_FLAG_PIERCING, 15u);
-    } else if (bw_game.pod_upgrade == BW_POD_CORE_CHAIN) {
-        spawn_player_shot(x, y, 0, vy, 2u, (uint8_t)(BW_FLAG_PIERCING | BW_FLAG_LASER), 15u);
-        spawn_player_shot((int16_t)(x - 5), y, (int16_t)-BW_FIX(1), vy, 1u, BW_FLAG_PIERCING, 15u);
-        spawn_player_shot((int16_t)(x + 5), y, BW_FIX(1), vy, 1u, BW_FLAG_PIERCING, 15u);
-    } else {
-        spawn_player_shot(x, y, 0, vy, 1u, 0u, 11u);
     }
 }
 
@@ -692,7 +702,7 @@ static void fire_weapon(uint8_t charged) {
     x = (int16_t)(p->x >> BW_FP_SHIFT);
     y = (int16_t)(p->y >> BW_FP_SHIFT);
     pow = bw_game.weapon_power;
-    lens = (uint8_t)(bw_game.pod_state == BW_POD_ATTACHED_FRONT && bw_game.pod_upgrade == BW_POD_CORE_LENS);
+    lens = 0u;
     if (charged) {
         if (bw_game.weapon == BW_WEAPON_FAN) {
             spawn_player_shot(x, (int16_t)(y - 9), (int16_t)-BW_FIX(1), (int16_t)-BW_FIX(5), (uint8_t)(3u + pow), 0u, 13u);
@@ -882,10 +892,8 @@ static void collect_pickup(uint8_t type) {
         bw_game.score += 500u;
     } else if (type == BW_PICKUP_SHIELD) {
         bw_game.shield = 1u;
-    } else if (type == BW_PICKUP_POD_CORE) {
-        bw_game.pod_upgrade++;
-        if (bw_game.pod_upgrade > BW_POD_CORE_CHAIN) bw_game.pod_upgrade = BW_POD_CORE_SPIKE;
-        bw_game.pod_disabled_timer = 0u;
+    } else if (type == BW_PICKUP_BOMB) {
+        if (bw_game.bombs < 9u) bw_game.bombs++;
     } else if (type == BW_PICKUP_1UP) {
         if (bw_game.lives < 9u) bw_game.lives++;
     } else if (type == BW_PICKUP_RIFT_MEDAL) {
@@ -1024,81 +1032,8 @@ static void update_player(uint8_t mask) {
         bw_game.charge_pinged = 0u;
     }
 
-    if (edge_pressed(mask, pbit)) {
-        if (bw_game.pod_state == BW_POD_ATTACHED_FRONT || bw_game.pod_state == BW_POD_ATTACHED_REAR) {
-            bw_game.pod_state = BW_POD_LAUNCHED;
-            set_sfx(BW_SFX_POD_LAUNCH);
-        } else if (bw_game.pod_state != BW_POD_DISABLED) {
-            bw_game.pod_state = BW_POD_RETURNING;
-            set_sfx(BW_SFX_POD_RECALL);
-        }
-    }
-    if (edge_pressed(mask, 0x80u) && (bw_game.pod_state == BW_POD_ATTACHED_FRONT || bw_game.pod_state == BW_POD_ATTACHED_REAR)) {
-        bw_game.pod_mount ^= 1u;
-        bw_game.pod_state = bw_game.pod_mount ? BW_POD_ATTACHED_REAR : BW_POD_ATTACHED_FRONT;
-    }
-}
-
-static void update_pod(void) {
-    BWPosition *pp;
-    BWPosition *podp;
-    BWVelocity *podv;
-    int16_t px;
-    int16_t py;
-    int16_t x;
-    int16_t y;
-
-    pp = pos_of(bw_game.player);
-    podp = pos_of(bw_game.pod);
-    podv = vel_of(bw_game.pod);
-    if (pp == 0 || podp == 0 || podv == 0) return;
-    px = (int16_t)(pp->x >> BW_FP_SHIFT);
-    py = (int16_t)(pp->y >> BW_FP_SHIFT);
-    x = (int16_t)(podp->x >> BW_FP_SHIFT);
-    y = (int16_t)(podp->y >> BW_FP_SHIFT);
-
-    if (bw_game.pod_disabled_timer) {
-        bw_game.pod_disabled_timer--;
-        bw_game.pod_state = BW_POD_DISABLED;
-    } else if (bw_game.pod_state == BW_POD_DISABLED) {
-        bw_game.pod_state = bw_game.pod_mount ? BW_POD_ATTACHED_REAR : BW_POD_ATTACHED_FRONT;
-    }
-
-    if (bw_game.pod_state == BW_POD_ATTACHED_FRONT || bw_game.pod_state == BW_POD_ATTACHED_REAR) {
-        podp->x = BW_FIX(px);
-        podp->y = BW_FIX((bw_game.pod_state == BW_POD_ATTACHED_FRONT) ? (int16_t)(py - 12) : (int16_t)(py + 12));
-        podv->x = 0;
-        podv->y = 0;
-        if (bw_game.pod_state == BW_POD_ATTACHED_REAR && (bw_game.frame & 31u) == 0u) {
-            fire_pod_shot(px, (int16_t)(py + 18), BW_FIX(3));
-        }
-    } else if (bw_game.pod_state == BW_POD_LAUNCHED || bw_game.pod_state == BW_POD_DETACHED) {
-        if (tile_solid(tile_at_screen((uint8_t)x, (uint8_t)y))) {
-            bw_game.pod_state = BW_POD_RETURNING;
-            return;
-        }
-        podv->x = 0;
-        podv->y = (int16_t)-BW_FIX(3);
-        podp->y += podv->y;
-        if ((int16_t)(podp->y >> BW_FP_SHIFT) < 36) {
-            bw_game.pod_state = BW_POD_DETACHED;
-            podv->y = 0;
-            podp->y = BW_FIX(36);
-        }
-        if ((bw_game.frame & 31u) == 0u) {
-            fire_pod_shot((int16_t)(podp->x >> BW_FP_SHIFT), (int16_t)((podp->y >> BW_FP_SHIFT) - 8), (int16_t)-BW_FIX(3));
-        }
-        if (bw_game.pod_upgrade == BW_POD_CORE_PULSE && (bw_game.frame & 63u) == 0u) {
-            spawn_player_shot((int16_t)(podp->x >> BW_FP_SHIFT), (int16_t)(podp->y >> BW_FP_SHIFT), 0, 0, 3u, BW_FLAG_PIERCING, 15u);
-        }
-    } else if (bw_game.pod_state == BW_POD_RETURNING) {
-        if (x < px) podp->x += BW_FIX(3);
-        if (x > px) podp->x -= BW_FIX(3);
-        if (y < py) podp->y += BW_FIX(3);
-        if (y > py) podp->y -= BW_FIX(3);
-        if (rect_hit((int16_t)(x - 4), (int16_t)(y - 4), 8u, 8u, (int16_t)(px - 6), (int16_t)(py - 6), 12u, 12u)) {
-            bw_game.pod_state = bw_game.pod_mount ? BW_POD_ATTACHED_REAR : BW_POD_ATTACHED_FRONT;
-        }
+    if (edge_pressed(mask, pbit) && bw_game.bombs > 0u) {
+        detonate_bomb();
     }
 }
 
@@ -1291,7 +1226,7 @@ static void update_objects(void) {
             BWVelocity *v = &bw_pool[i].vel;
             BWHandle entity = BW_MAKE_HANDLE(i, bw_pool_gen[i]);
             int16_t y;
-            if (o->type == BW_OBJ_PLAYER || o->type == BW_OBJ_POD) continue;
+            if (o->type == BW_OBJ_PLAYER) continue;
             if (o->type == BW_OBJ_ENEMY) {
                 update_enemy(entity, o, p, v);
                 continue;
@@ -1337,40 +1272,6 @@ static void update_objects(void) {
             } else if (o->type == BW_OBJ_HAZARD) {
                 if (o->timer) o->timer--;
                 if (o->timer == 0u) bw_pool_despawn(entity);
-            }
-        }
-    }
-}
-
-static void pod_absorb_or_damage(void) {
-    int16_t px;
-    int16_t py;
-    uint8_t pw;
-    uint8_t ph;
-    uint8_t i;
-    if (!entity_rect(bw_game.pod, &px, &py, &pw, &ph)) return;
-    for (i = 0u; i < BW_POOL_CAP; i++) {
-        if (!bw_pool_alive[i]) continue;
-        {
-            BWObject *o = &bw_pool[i].obj;
-            BWHandle entity = BW_MAKE_HANDLE(i, bw_pool_gen[i]);
-            int16_t sx;
-            int16_t sy;
-            uint8_t sw;
-            uint8_t sh;
-            if (!entity_rect(entity, &sx, &sy, &sw, &sh)) continue;
-            if (!rect_hit(px, py, pw, ph, sx, sy, sw, sh)) continue;
-            if (o->type == BW_OBJ_ENEMY_SHOT &&
-                (((o->flags & BW_FLAG_BLOCKABLE) && !(o->flags & BW_FLAG_HEAVY)) ||
-                 (bw_game.pod_upgrade == BW_POD_CORE_GUARD && (o->flags & BW_FLAG_HEAVY)))) {
-                bw_pool_despawn(entity);
-                set_sfx(BW_SFX_ENEMY_HIT);
-            } else if (o->type == BW_OBJ_ENEMY || o->type == BW_OBJ_BOSS_PART) {
-                damage_entity(entity, (int16_t)((bw_game.pod_upgrade == BW_POD_CORE_SPIKE || bw_game.boss_phase == 2u) ? 3 : 1));
-                if (bw_game.pod_state == BW_POD_LAUNCHED &&
-                    (o->type == BW_OBJ_BOSS_PART || o->subtype == BW_ENEMY_SHELLBACK || o->subtype == BW_ENEMY_GATE_WALKER)) {
-                    bw_game.pod_state = BW_POD_RETURNING;
-                }
             }
         }
     }
@@ -1463,7 +1364,6 @@ static void resolve_collisions(void) {
             }
         }
     }
-    pod_absorb_or_damage();
 }
 
 static void update_stage_flow(void) {
@@ -1539,11 +1439,7 @@ static void update_play(uint8_t mask) {
         if (bw_game.chain_timer == 0u) bw_game.chain_count = 0u;
     }
     if (!bw_game.boss_spawned && bw_game.stage_timer < (uint16_t)(BW_NORMAL_STAGE_END - BW_BOSS_WARNING_FRAMES)) advance_stage_scroll();
-    if (bw_game.stage == 4u && ((bw_game.stage_timer & 127u) == 96u)) {
-        if (bw_game.pod_state == BW_POD_DETACHED || bw_game.pod_state == BW_POD_LAUNCHED) bw_game.pod_disabled_timer = 60u;
-    }
     update_player(mask);
-    update_pod();
     update_objects();
     resolve_collisions();
     update_stage_flow();
@@ -1578,10 +1474,8 @@ static void init_stage_common(uint8_t stage) {
     bw_game.respawn_timer = 0u;
     bw_game.chain_count = 0u;
     bw_game.chain_timer = 0u;
-    bw_game.pod_state = bw_game.pod_mount ? BW_POD_ATTACHED_REAR : BW_POD_ATTACHED_FRONT;
-    bw_game.pod_disabled_timer = 0u;
+    if (bw_game.bombs == 0u) bw_game.bombs = 3u;
     bw_game.player = spawn_object(BW_OBJ_PLAYER, 0u, 80, 122, 0, 0, 1, 1u, 8u, 8u);
-    bw_game.pod = spawn_object(BW_OBJ_POD, 0u, 80, 110, 0, 0, 3, 8u, 8u, 8u);
     bw_game.boss = BW_HANDLE_NULL;
 }
 
@@ -1606,8 +1500,7 @@ void bw_start_main(uint8_t difficulty) BW_BANKED {
     bw_game.weapon_power = 1u;
     bw_game.speed_level = 1u;
     bw_game.shield = 0u;
-    bw_game.pod_mount = 0u;
-    bw_game.pod_upgrade = BW_POD_CORE_NONE;
+    bw_game.bombs = 3u;
     bw_game.score = 0u;
     bw_game.medals = 0u;
     bw_start_stage(0u);
@@ -1622,7 +1515,7 @@ void bw_start_practice(uint8_t stage) BW_BANKED {
     bw_game.weapon_power = 1u;
     bw_game.speed_level = 1u;
     bw_game.shield = 0u;
-    bw_game.pod_upgrade = BW_POD_CORE_NONE;
+    bw_game.bombs = 3u;
     bw_start_stage(stage);
 }
 
@@ -1876,16 +1769,6 @@ static uint8_t explosion_render_tile(uint16_t timer) {
     return 16u;
 }
 
-static uint8_t pod_render_tile(void) {
-    if (bw_game.pod_state == BW_POD_DISABLED) return 16u;
-    if (bw_game.pod_state == BW_POD_LAUNCHED ||
-        bw_game.pod_state == BW_POD_DETACHED ||
-        bw_game.pod_state == BW_POD_RETURNING) {
-        return (bw_game.frame & 8u) ? 7u : 8u;
-    }
-    if (bw_game.pod_upgrade != BW_POD_CORE_NONE) return 21u;
-    return 8u;
-}
 
 uint8_t bw_collect_sprites(BWSpriteEntry *out, uint8_t max_count) BW_BANKED {
     uint8_t count = 0u;
@@ -1911,8 +1794,6 @@ uint8_t bw_collect_sprites(BWSpriteEntry *out, uint8_t max_count) BW_BANKED {
             add_sprite_entry(out, &count, max_count, 3u, x, (int16_t)(y + 8), 0u);
             add_sprite_entry(out, &count, max_count, 4u, (int16_t)(x + 8), (int16_t)(y + 8), 0u);
             if (bw_game.frame & 4u) add_sprite_entry(out, &count, max_count, 5u, (int16_t)(x + 4), (int16_t)(y + 11), 0u);
-        } else if (o->type == BW_OBJ_POD) {
-            add_sprite_entry(out, &count, max_count, pod_render_tile(), x, y, r->flags);
         } else if (o->type == BW_OBJ_BOSS_PART) {
             if (!(bw_game.stage == BW_BOSS_BLACKWATER_CORE && bw_game.boss_phase == 2u)) {
                 add_sprite_entry(out, &count, max_count, r->tile, (int16_t)(x - 8), y, 0u);
@@ -2012,10 +1893,10 @@ void bw_format_hud(char *out_20_chars) BW_BANKED {
     out_20_chars[2] = (char)('0' + bw_game.lives);
     out_20_chars[4] = 'P';
     out_20_chars[5] = (char)('0' + bw_game.weapon_power);
-    out_20_chars[7] = 'S';
-    out_20_chars[8] = 'P';
-    out_20_chars[9] = 'D';
-    out_20_chars[10] = (char)('0' + bw_game.speed_level);
+    out_20_chars[7] = 'B';
+    out_20_chars[8] = (char)('0' + (bw_game.bombs > 9u ? 9u : bw_game.bombs));
+    out_20_chars[10] = 'S';
+    out_20_chars[11] = (char)('0' + bw_game.speed_level);
     bw_format_score_6(&out_20_chars[14], bw_game.score);
 }
 
@@ -2068,7 +1949,4 @@ const char *bw_weapon_name(uint8_t weapon) BW_BANKED {
     return weapon < BW_WEAPON_COUNT ? weapon_names[weapon] : "";
 }
 
-const char *bw_pod_upgrade_name(uint8_t upgrade) BW_BANKED {
-    return upgrade <= BW_POD_CORE_CHAIN ? pod_upgrade_names[upgrade] : "";
-}
 #endif
