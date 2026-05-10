@@ -94,14 +94,6 @@ static void press_b(void) {
     bw_update(&input);
 }
 
-/* Bomb (B button). */
-static void press_a(void) {
-    BWInput input;
-    memset(&input, 0, sizeof(input));
-    input.b = 1u;
-    bw_update(&input);
-}
-
 static uint8_t min_sprite_y(uint8_t tile_lo, uint8_t tile_hi) {
     BWSpriteEntry sprites[BW_MAX_RENDER_SPRITES];
     uint8_t count;
@@ -174,6 +166,10 @@ static uint8_t count_sprite_tiles(uint8_t tile_lo, uint8_t tile_hi) {
     return found;
 }
 
+static uint8_t boss_sprite_base(uint8_t stage) {
+    return (uint8_t)(60u + (uint8_t)(stage * 4u));
+}
+
 static void test_stage_motion_direction(void) {
     uint8_t before[BW_SCREEN_TILES_W * BW_SCREEN_TILES_H];
     uint8_t after[BW_SCREEN_TILES_W * BW_SCREEN_TILES_H];
@@ -221,7 +217,7 @@ static void test_stage_motion_direction(void) {
     bw_game.scene = bw_start_stage(0u);
     bw_game.scene = BW_SCENE_PLAY;
     bw_game.invuln_timer = 255u;
-    run_frames(38u);
+    run_frames(54u);
     enemy_before = min_sprite_y(40u, (uint8_t)(40u + BW_ENEMY_TYPE_COUNT));
     assert(enemy_before != 255u);
     run_frames(4u);
@@ -367,7 +363,6 @@ static void test_pickups_drift_and_bounce(void) {
     uint8_t prev;
     uint8_t x;
     uint8_t bounced;
-    uint8_t i;
     uint8_t moving_left;
 
     bw_init();
@@ -417,6 +412,7 @@ static void test_important_pickups_blink_before_despawn(void) {
     bw_game.boss_spawned = 1u;
 
     tile = (uint8_t)(24u + BW_PICKUP_1UP);
+    for (i = 0u; i < 40u && !sprite_has_tile(tile); i++) run_safe_frames(1u);
     assert(sprite_has_tile(tile));
     {
         uint16_t j;
@@ -606,9 +602,9 @@ static void test_enemy_roster_and_bosses(void) {
         assert(bw_count_objects(BW_OBJ_BOSS_PART) == 1u);
         assert(bw_boss_health_segments() == 8u);
         bw_game.frame = 0u;
-        assert(sprite_flags_of_tile((uint8_t)(63u + stage)) == 0u);
+        assert(sprite_flags_of_tile((uint8_t)(boss_sprite_base(stage) + 3u)) == 0u);
         bw_game.frame = 32u;
-        assert(sprite_flags_of_tile((uint8_t)(63u + stage)) == 0x20u);
+        assert(sprite_flags_of_tile((uint8_t)(boss_sprite_base(stage) + 3u)) == 0x20u);
     }
 
     for (enemy = 0; enemy < BW_ENEMY_TYPE_COUNT; enemy++) {
@@ -709,10 +705,10 @@ static void test_controls_weapons_bomb_and_hud(void) {
     /* HUD shows lives, weapon power, bomb stock. */
     bw_format_hud(hud);
     hud[20] = 0;
-    assert(strstr(hud, "LX3") != 0);
+    assert(strstr(hud, "L3") != 0);
     assert(strstr(hud, "P1") != 0);
-    assert(hud[7] == 'B');
-    assert(hud[8] == (char)('0' + bw_game.bombs));
+    assert(hud[6] == 'B');
+    assert(hud[7] == (char)('0' + bw_game.bombs));
     puts("PASS controls weapons bomb hud");
 }
 
@@ -1499,6 +1495,7 @@ static void test_checkpoints_and_continues(void) {
 static void test_mid_stage_minibosses(void) {
     uint8_t stage;
     uint8_t before;
+    uint8_t i;
 
     for (stage = 0u; stage < BW_STAGE_COUNT; stage++) {
         bw_init();
@@ -1525,6 +1522,11 @@ static void test_mid_stage_minibosses(void) {
     world_tick();
     assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_REEF_TURRET) == 1u);
     before = sprite_x_of_tile((uint8_t)(40u + BW_ENEMY_REEF_TURRET));
+    for (i = 0u; i < 100u && before == 255u; i++) {
+        run_safe_frames(1u);
+        before = sprite_x_of_tile((uint8_t)(40u + BW_ENEMY_REEF_TURRET));
+    }
+    assert(before != 255u);
     run_safe_frames(12u);
     assert(sprite_x_of_tile((uint8_t)(40u + BW_ENEMY_REEF_TURRET)) > before);
     bw_test_spawn_player_shot((int16_t)(sprite_x_of_tile((uint8_t)(40u + BW_ENEMY_REEF_TURRET)) + 4u), (int16_t)(sprite_y_of_tile((uint8_t)(40u + BW_ENEMY_REEF_TURRET)) + 4u), 12u);
@@ -1696,7 +1698,7 @@ static void test_blackwater_core_escape_scrolls_downward(void) {
     bw_game.stage_timer = 1219u;
     world_tick();
     assert(bw_game.boss_spawned);
-    assert(count_sprite_tiles(65u, 69u) == 4u);
+    assert(count_sprite_tiles(boss_sprite_base(BW_BOSS_BLACKWATER_CORE), (uint8_t)(boss_sprite_base(BW_BOSS_BLACKWATER_CORE) + 4u)) == 4u);
     run_safe_frames(32u);
     assert(bw_count_objects_of(BW_OBJ_HAZARD, 1u) > 0u);
     run_safe_frames(32u);
@@ -1708,10 +1710,10 @@ static void test_blackwater_core_escape_scrolls_downward(void) {
     assert(bw_game.boss_phase == 2u);
     assert(bw_current_music_track() == 9u);
     assert(bw_game.scroll_y > scroll_before);
-    assert(count_sprite_tiles(65u, 69u) == 1u);
-    x_before = sprite_x_of_tile(68u);
+    assert(count_sprite_tiles(boss_sprite_base(BW_BOSS_BLACKWATER_CORE), (uint8_t)(boss_sprite_base(BW_BOSS_BLACKWATER_CORE) + 4u)) == 1u);
+    x_before = sprite_x_of_tile((uint8_t)(boss_sprite_base(BW_BOSS_BLACKWATER_CORE) + 3u));
     run_safe_frames(2u);
-    x_after = sprite_x_of_tile(68u);
+    x_after = sprite_x_of_tile((uint8_t)(boss_sprite_base(BW_BOSS_BLACKWATER_CORE) + 3u));
     assert(x_after > (uint8_t)(x_before + 1u) || x_after < (uint8_t)(x_before - 1u));
     bw_build_bg(map);
     assert(map[(uint16_t)6u * BW_SCREEN_TILES_W + 3u] == BW_TILE_WALL);
@@ -1887,7 +1889,7 @@ static void test_laser_warnings_and_boss_mechanics(void) {
     bw_game.boss_hp = (uint16_t)((bw_game.boss_max_hp * 2u) / 3u - 1u);
     run_safe_frames(64u);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) > 0u);
-    boss_x = sprite_x_of_tile(63u);
+    boss_x = sprite_x_of_tile((uint8_t)(boss_sprite_base(BW_BOSS_DOCKMAW) + 3u));
     assert((uint8_t)(sprite_x_of_tile(18u) + 10u) < boss_x || sprite_x_of_tile(18u) > (uint8_t)(boss_x + 10u));
 
     bw_init();
@@ -1913,7 +1915,7 @@ static void test_laser_warnings_and_boss_mechanics(void) {
     run_safe_frames(64u);
     assert(bw_game.boss_phase == 1u);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) > 0u);
-    lockjaw_x = sprite_x_of_tile(63u);
+    lockjaw_x = sprite_x_of_tile((uint8_t)(boss_sprite_base(BW_BOSS_LOCKJAW) + 3u));
     lockjaw_shot_x = sprite_x_of_tile(18u);
     assert(lockjaw_x != 255u && lockjaw_shot_x != 255u);
     assert((uint8_t)(lockjaw_shot_x + 10u) < lockjaw_x || lockjaw_shot_x > (uint8_t)(lockjaw_x + 10u));

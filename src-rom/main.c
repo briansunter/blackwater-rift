@@ -1,6 +1,7 @@
 #include <gb/gb.h>
 #include <gb/hardware.h>
 #include <stdint.h>
+#include <string.h>
 #include "assets.h"
 #include "game-logic.h"
 
@@ -8,10 +9,10 @@
 #define FONT_BASE 32u
 #define FONT_COUNT 43u
 #define SPRITE_BASE 96u
-#define SPRITE_TILE_COUNT 69u
-#define LOGO_BASE 165u
+#define SPRITE_TILE_COUNT 84u
+#define LOGO_BASE 180u
 #define LOGO_TILE_COUNT 44u
-#define DECO_BASE 209u
+#define DECO_BASE 224u
 #define DECO_TILE_COUNT 8u
 #define TILE_LOAD_CHUNK 8u
 #define PLAY_BG_TILES_H (BW_SCREEN_TILES_H + 1u)
@@ -107,6 +108,7 @@ static void install_hud_window(void) {
 static uint8_t font_tile_for(char c) {
     if (c >= 'A' && c <= 'Z') return (uint8_t)(FONT_BASE + (uint8_t)(c - 'A'));
     if (c >= '0' && c <= '9') return (uint8_t)(FONT_BASE + 26u + (uint8_t)(c - '0'));
+    if (c == ':') return FONT_BASE + 37u;
     if (c == '-') return FONT_BASE + 38u;
     if (c == '@') return FONT_BASE + 42u;
     return FONT_BASE + 36u;
@@ -202,6 +204,34 @@ static void draw_score_6(uint8_t x, uint8_t y) {
     bw_format_score_6(buf, bw_game.score);
     buf[6] = 0;
     draw_text(x, y, buf);
+}
+
+static void draw_hud_detail(void) {
+    char line[21];
+    uint8_t i;
+    uint8_t cursor;
+    memset(line, ' ', 20u);
+    line[20] = 0;
+
+    if (bw_game.boss_spawned && !bw_game.boss_defeated) {
+        uint8_t segs;
+        line[0] = 'B'; line[1] = 'O'; line[2] = 'S'; line[3] = 'S';
+        segs = bw_boss_health_segments();
+        for (i = 0u; i < 8u; i++) line[5u + i] = (i < segs) ? 'X' : '-';
+        line[15] = 'S';
+        line[16] = (char)('1' + bw_game.stage);
+        draw_win_text(0u, 1u, line);
+        return;
+    }
+
+    line[0] = 'S';
+    line[1] = (char)('1' + bw_game.stage);
+    line[2] = ' ';
+    cursor = 3u;
+    for (i = 0u; ui_stage_names[bw_game.stage][i] && cursor < 20u; i++) {
+        line[cursor++] = ui_stage_names[bw_game.stage][i];
+    }
+    draw_win_text(0u, 1u, line);
 }
 
 static const char *menu_label(uint8_t index) {
@@ -396,7 +426,7 @@ static void render_intro(void) {
         draw_stage_label(2u, bw_game.stage);
         draw_center(4u, ui_stage_names[bw_game.stage]);
         if (!cinematic) {
-            draw_center(10u, "RIFT NODE");
+            draw_center(10u, "RIFT NODE:");
             draw_center(12u, "ACTIVE");
         }
         for (i = 0u; i < 40u; i++) hide_sprite(i);
@@ -451,14 +481,7 @@ static void render_play(void) {
     bw_format_hud(hud);
     hud[20] = 0;
     draw_win_text(0u, 0u, hud);
-    if (bw_game.boss_spawned && !bw_game.boss_defeated) {
-        uint8_t segs = bw_boss_health_segments();
-        char bar[14];
-        bar[0] = 'B'; bar[1] = 'O'; bar[2] = 'S'; bar[3] = 'S'; bar[4] = ' ';
-        for (i = 0u; i < 8u; i++) bar[5u + i] = (i < segs) ? 'X' : '-';
-        bar[13] = 0;
-        draw_text(4u, 17u, bar);
-    }
+    draw_hud_detail();
     count = bw_collect_sprites(sprite_entries, BW_MAX_RENDER_SPRITES);
     for (i = 0u; i < count; i++) {
         set_sprite_tile(i, (uint8_t)(SPRITE_BASE + sprite_entries[i].tile));

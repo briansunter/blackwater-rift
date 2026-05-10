@@ -1,5 +1,7 @@
 node_modules/
 test-artifacts/
+artifacts/
+.DS_Store
 .tools/
 a.ihx
 a.lk

@@ -251,19 +251,24 @@ static void open_terrain(uint8_t stage, uint8_t x, uint16_t row) {
 
 static uint8_t stage_0_tile_at(uint8_t x, uint16_t row) {
     uint8_t band = (uint8_t)(row & 31u);
-    if ((x < 4u || x > 15u) && band < 22u) return BW_TILE_WALL;
+    if ((x < 4u || x > 15u) && band < 24u) return BW_TILE_WALL;
     if ((x == 5u || x == 14u) && (band == 10u || band == 11u)) return BW_TILE_TURRET_MOUNT;
     if ((x == 9u || x == 10u) && band == 18u) return BW_TILE_HAZARD;
     if ((x == 7u || x == 12u) && band == 26u) return BW_TILE_DESTRUCTIBLE;
+    if ((band == 2u || band == 3u) && x > 4u && x < 15u) return BW_TILE_LOW_OBSTACLE;
+    if ((((row + (uint16_t)(x * 7u)) & 31u) == 4u) && x > 4u && x < 15u) return BW_TILE_LOW_OBSTACLE;
     return BW_TILE_WATER;
 }
 
 static uint8_t stage_1_tile_at(uint8_t x, uint16_t row) {
     uint8_t band = (uint8_t)(row & 31u);
-    uint8_t wobble = (uint8_t)((row + (uint16_t)(x * 3u)) & 15u);
+    uint8_t drift = (uint8_t)((row + (uint16_t)(x * 5u)) & 31u);
     if ((x == 6u || x == 13u) && band == 22u) return BW_TILE_DESTRUCTIBLE;
-    if ((wobble < 2u) || ((x == 3u || x == 16u) && band > 10u)) return BW_TILE_CRYSTAL;
     if ((x == 8u || x == 11u) && (band == 6u || band == 7u)) return BW_TILE_HAZARD;
+    if ((x == 3u || x == 16u) && band > 6u && band < 28u) return BW_TILE_CRYSTAL;
+    if ((x == 5u || x == 14u) && band >= 12u && band <= 14u) return BW_TILE_CRYSTAL;
+    if ((drift == 2u || drift == 3u) && x > 2u && x < 17u) return BW_TILE_LOW_OBSTACLE;
+    if ((((row + (uint16_t)(x * 3u)) & 15u) == 0u) && x > 4u && x < 15u) return BW_TILE_LOW_OBSTACLE;
     return BW_TILE_GROUND;
 }
 
@@ -273,14 +278,16 @@ static uint8_t stage_2_tile_at(uint8_t x, uint16_t row) {
     if ((x == 9u || x == 10u) && band == 14u) return BW_TILE_GATE;
     if ((x == 6u || x == 13u) && band == 24u) return BW_TILE_DESTRUCTIBLE;
     if ((x == 4u || x == 15u) && (band == 20u || band == 21u)) return BW_TILE_TURRET_MOUNT;
+    if ((band & 7u) == 3u && x > 3u && x < 16u) return BW_TILE_LOW_OBSTACLE;
     return BW_TILE_WATER;
 }
 
 static uint8_t stage_3_tile_at(uint8_t x, uint16_t row) {
     uint8_t band = (uint8_t)(row & 31u);
     if ((x < 2u || x > 17u) && band < 25u) return BW_TILE_WALL;
-    if (((row + x) & 15u) == 0u) return BW_TILE_VENT_WARN;
     if ((x == 6u || x == 13u) && band == 9u) return BW_TILE_WALL;
+    if (((row + x) & 15u) == 0u) return BW_TILE_VENT_WARN;
+    if ((((row + (uint16_t)(x * 3u)) & 31u) == 12u) && x > 2u && x < 17u) return BW_TILE_LOW_OBSTACLE;
     return BW_TILE_GROUND;
 }
 
@@ -290,6 +297,7 @@ static uint8_t stage_4_tile_at(uint8_t x, uint16_t row) {
     if (((row + (uint16_t)(x * 5u)) & 31u) == 8u) return BW_TILE_BLACK_POOL;
     if ((x == 8u || x == 11u) && band == 25u) return BW_TILE_DESTRUCTIBLE;
     if ((x == 5u || x == 14u) && band == 17u) return BW_TILE_TURRET_MOUNT;
+    if ((band == 4u || band == 5u) && x > 3u && x < 16u) return BW_TILE_LOW_OBSTACLE;
     return BW_TILE_GROUND;
 }
 
@@ -297,8 +305,10 @@ static uint8_t stage_5_tile_at(uint8_t x, uint16_t row) {
     uint8_t band = (uint8_t)(row & 31u);
     if (((row / 10u) & 1u) && (x < 5u || x > 14u)) return BW_TILE_WALL;
     if (!((row / 10u) & 1u) && (x == 8u || x == 11u) && band < 12u) return BW_TILE_WALL;
-    if (((row + x) & 23u) == 3u) return BW_TILE_BLACK_POOL;
     if ((x == 9u || x == 10u) && band == 22u) return BW_TILE_DESTRUCTIBLE;
+    if (((row + x) & 23u) == 3u) return BW_TILE_BLACK_POOL;
+    if ((band == 6u || band == 7u) && (x == 4u || x == 15u)) return BW_TILE_LOW_OBSTACLE;
+    if ((((row + (uint16_t)(x * 7u)) & 31u) == 16u) && x > 3u && x < 16u) return BW_TILE_LOW_OBSTACLE;
     return BW_TILE_GROUND;
 }
 
@@ -808,6 +818,10 @@ static void spawn_midboss(void) {
     set_sfx(BW_SFX_WARNING);
 }
 
+static uint8_t boss_sprite_base(uint8_t boss) {
+    return (uint8_t)(60u + (uint8_t)(boss * 4u));
+}
+
 static void spawn_boss(void) {
     BWHandle e;
     uint8_t boss;
@@ -819,7 +833,7 @@ static void spawn_boss(void) {
     bw_game.boss_max_hp = (uint16_t)(46u + (uint16_t)boss * 20u);
     if (boss == BW_BOSS_BLACKWATER_CORE) bw_game.boss_max_hp = 132u;
     bw_game.boss_hp = bw_game.boss_max_hp;
-    e = spawn_object(BW_OBJ_BOSS_PART, boss, 80, 35, BW_FIX(1), 0, (int16_t)bw_game.boss_max_hp, (uint8_t)(60u + boss), 28u, 18u);
+    e = spawn_object(BW_OBJ_BOSS_PART, boss, 80, 35, BW_FIX(1), 0, (int16_t)bw_game.boss_max_hp, boss_sprite_base(boss), 28u, 18u);
     if (!BW_HANDLE_IS_NULL(e)) {
         bw_game.boss = e;
     }
@@ -1633,6 +1647,7 @@ uint8_t bw_count_objects_of(uint8_t type, uint8_t subtype) BW_BANKED {
 
 static void add_sprite_entry(BWSpriteEntry *out, uint8_t *count, uint8_t max_count, uint8_t tile, int16_t x, int16_t y, uint8_t flags) {
     if (*count >= max_count) return;
+    if (y < (int16_t)BW_PLAY_TOP) return;
     if (x < -8 || x > 168 || y < -16 || y > 160) return;
     out[*count].tile = tile;
     out[*count].x = (uint8_t)x;
@@ -1776,14 +1791,13 @@ void bw_format_hud(char *out_20_chars) BW_BANKED {
     if (out_20_chars == 0) return;
     memset(out_20_chars, ' ', 20u);
     out_20_chars[0] = 'L';
-    out_20_chars[1] = 'X';
-    out_20_chars[2] = (char)('0' + bw_game.lives);
-    out_20_chars[4] = 'P';
-    out_20_chars[5] = (char)('0' + bw_game.weapon_power);
-    out_20_chars[7] = 'B';
-    out_20_chars[8] = (char)('0' + (bw_game.bombs > 9u ? 9u : bw_game.bombs));
-    out_20_chars[10] = 'S';
-    out_20_chars[11] = (char)('0' + bw_game.speed_level);
+    out_20_chars[1] = (char)('0' + bw_game.lives);
+    out_20_chars[3] = 'P';
+    out_20_chars[4] = (char)('0' + bw_game.weapon_power);
+    out_20_chars[6] = 'B';
+    out_20_chars[7] = (char)('0' + (bw_game.bombs > 9u ? 9u : bw_game.bombs));
+    out_20_chars[9] = 'V';
+    out_20_chars[10] = (char)('0' + bw_game.speed_level);
     bw_format_score_6(&out_20_chars[14], bw_game.score);
 }
 
