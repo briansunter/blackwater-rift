@@ -12,18 +12,31 @@ const passwordPath = new URL("../src-rom/password.c", import.meta.url);
 const specPath = new URL("../specification.md", import.meta.url);
 const makefilePath = new URL("../Makefile", import.meta.url);
 
+/* Returns the raw bytes for a tile (8 bytes for TILE8 / 16 bytes for TILE2),
+ * tagged so silhouette tests can fold the two bitplanes correctly. */
 function parseTileRows(source, symbol) {
   const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const match = source.match(new RegExp(`const\\s+uint8_t\\s+${escaped}\\[\\]\\s*=\\s*\\{([\\s\\S]*?)\\n\\};`));
   assert.ok(match, `${symbol} should be declared`);
   return [...match[1].matchAll(/TILE(8|2)\(([^)]*)\)/g)].map((tile) => {
     const bytes = tile[2].split(",").map((value) => Number.parseInt(value.trim(), 16));
-    return tile[1] === "8" ? bytes : bytes;
+    bytes.encoding = tile[1] === "8" ? "8" : "2";
+    return bytes;
   });
 }
 
+/* Count silhouette pixels (any pixel where the color index is non-zero).
+ * For TILE8 the byte IS the silhouette. For TILE2 the silhouette per row is
+ * `p0 | p1` (any pixel that isn't background). Keeps the test meaningful
+ * regardless of whether a sprite uses 1-bit or 4-shade encoding. */
 function activePixelCount(rows) {
-  return rows.reduce((total, row) => {
+  const silhouetteRows = [];
+  if (rows.encoding === "2") {
+    for (let i = 0; i < rows.length; i += 2) silhouetteRows.push((rows[i] | rows[i + 1]) & 0xff);
+  } else {
+    silhouetteRows.push(...rows);
+  }
+  return silhouetteRows.reduce((total, row) => {
     let value = row;
     while (value) {
       total += value & 1;
