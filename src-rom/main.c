@@ -631,6 +631,12 @@ static void render_frame(void) {
 
 static void init_sound(void) {
     uint8_t i;
+    /* 32-sample sine wave (4-bit samples, packed high-nibble-first).
+     * Smooth fundamental, weak harmonics — gives Ch3 a soft bass tone. */
+    static const uint8_t sine_wave[16] = {
+        0x89u, 0xacu, 0xdeu, 0xefu, 0xffu, 0xeeu, 0xdcu, 0xa9u,
+        0x86u, 0x53u, 0x21u, 0x10u, 0x00u, 0x11u, 0x23u, 0x56u
+    };
     rAUDENA = AUDENA_ON;
     rAUDVOL = (uint8_t)(AUDVOL_VOL_LEFT(5) | AUDVOL_VOL_RIGHT(5));
     rAUDTERM = (uint8_t)(AUDTERM_1_LEFT | AUDTERM_2_LEFT | AUDTERM_3_LEFT | AUDTERM_4_LEFT |
@@ -639,7 +645,7 @@ static void init_sound(void) {
     rAUD1ENV = 0;
     rAUD2ENV = 0;
     rAUD3ENA = 0;
-    for (i = 0u; i < 16u; i++) AUD3WAVE[i] = (uint8_t)(0x80u + i);
+    for (i = 0u; i < 16u; i++) AUD3WAVE[i] = sine_wave[i];
     rAUD3ENA = 0x80u;
     rAUD3LEVEL = 0;
     rAUD4ENV = 0;
@@ -677,9 +683,9 @@ static void play_sfx(uint8_t sfx) {
 }
 
 static uint8_t current_music_track(void) {
-    if (bw_game.scene == BW_SCENE_SPLASH || bw_game.scene == BW_SCENE_TITLE ||
-        bw_game.scene == BW_SCENE_OPTIONS || bw_game.scene == BW_SCENE_PASSWORD ||
-        bw_game.scene == BW_SCENE_STAGE_SELECT) return 0u;
+    if (bw_game.scene == BW_SCENE_TITLE) return 1u;
+    if (bw_game.scene == BW_SCENE_SPLASH || bw_game.scene == BW_SCENE_OPTIONS ||
+        bw_game.scene == BW_SCENE_PASSWORD || bw_game.scene == BW_SCENE_STAGE_SELECT) return 0u;
     if (bw_game.scene == BW_SCENE_GAME_OVER) return 11u;
     if (bw_game.scene == BW_SCENE_ENDING) return 10u;
     if (bw_game.boss_spawned) {
@@ -688,6 +694,15 @@ static uint8_t current_music_track(void) {
     }
     return (uint8_t)(2u + bw_game.stage);
 }
+
+/* Title theme — small, atmospheric, lives in bank 1 to avoid touching assets banking. */
+static const uint16_t title_melody[16] = {
+    1750u, 0u,    1650u, 0u,    1798u, 0u,    1783u, 1750u,
+    1714u, 0u,    1650u, 1602u, 1650u, 0u,    1750u, 0u
+};
+static const uint16_t title_bass[8] = {
+    856u,  0u,    1155u, 0u,    1253u, 0u,    856u,  0u
+};
 
 static void update_music(void) {
     static uint8_t last_track = 0u;
@@ -704,23 +719,45 @@ static void update_music(void) {
         tick = 0u;
         rAUD2ENV = 0u;
         rAUD2HIGH = AUDHIGH_RESTART;
+        rAUD3LEVEL = 0u;
     }
     tick++;
     delay = 42u;
+    if (track == 1u) delay = 18u;
     if (track == 8u) delay = 30u;
     if (track == 9u) delay = 24u;
-    if (track == 1u) delay = 54u;
     if (tick >= delay) {
         tick = 0u;
         if (track == 0u || track > 11u) return;
+        if (track == 1u) {
+            uint16_t bnote;
+            note = title_melody[step & 15u];
+            if (note != 0u) {
+                rAUD2LEN = (uint8_t)(AUDLEN_DUTY_50 | AUDLEN_LENGTH(0));
+                rAUD2ENV = (uint8_t)(AUDENV_VOL(6) | AUDENV_DOWN | AUDENV_LENGTH(7));
+                rAUD2LOW = (uint8_t)note;
+                rAUD2HIGH = (uint8_t)(((note >> 8) & 0x07u) | AUDHIGH_RESTART | AUDHIGH_LENGTH_OFF);
+            }
+            if ((step & 1u) == 0u) {
+                bnote = title_bass[(step >> 1) & 7u];
+                if (bnote != 0u) {
+                    rAUD3LEVEL = (uint8_t)(2u << 5);
+                    rAUD3LOW = (uint8_t)bnote;
+                    rAUD3HIGH = (uint8_t)(((bnote >> 8) & 0x07u) | AUDHIGH_RESTART | AUDHIGH_LENGTH_OFF);
+                } else {
+                    rAUD3LEVEL = 0u;
+                }
+            }
+            step++;
+            return;
+        }
         index = (uint8_t)(step & 7u);
         SWITCH_ROM(3u);
         note = music_notes[(uint8_t)(track - 1u)][index];
         SWITCH_ROM(1u);
         if (note != 0u) {
             uint8_t env;
-            if (track == 1u) env = (uint8_t)(AUDENV_VOL(8) | AUDENV_DOWN | AUDENV_LENGTH(7));
-            else if (track >= 8u) env = (uint8_t)AUDENV_VOL(3);
+            if (track >= 8u) env = (uint8_t)AUDENV_VOL(3);
             else env = (uint8_t)AUDENV_VOL(2);
             rAUD2LEN = (uint8_t)(AUDLEN_DUTY_50 | AUDLEN_LENGTH(0));
             rAUD2ENV = env;
