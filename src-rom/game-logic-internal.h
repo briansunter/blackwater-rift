@@ -48,6 +48,7 @@ void cinder_tread_removed(BWObject *enemy);
 
 BWPosition *pos_of(BWHandle h);
 int16_t difficulty_bullet_speed(void);
+uint8_t difficulty_lives(uint8_t difficulty);
 uint16_t boss_time_bonus(void);
 
 void update_enemy(BWHandle entity, BWObject *o, BWPosition *p, BWVelocity *v);

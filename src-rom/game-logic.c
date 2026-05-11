@@ -170,7 +170,7 @@ static int16_t player_move_speed(void) {
     return (int16_t)(BW_PLAYER_BASE_SPEED + (int16_t)(bw_game.speed_level * BW_PLAYER_SPEED_STEP));
 }
 
-static uint8_t difficulty_lives(uint8_t difficulty) {
+uint8_t difficulty_lives(uint8_t difficulty) {
     if (difficulty == BW_DIFFICULTY_CADET) return 5u;
     if (difficulty == BW_DIFFICULTY_ACE) return 2u;
     return 3u;

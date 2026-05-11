@@ -38,16 +38,9 @@ static void update_boss_lockjaw(BWObject *o, BWVelocity *v, int16_t x, int16_t y
         if (pp != 0 && (int16_t)(pp->y >> BW_FP_SHIFT) > BW_PLAYER_MIN_Y) pp->y -= BW_FIX(1) / 2;
         return;
     }
-    /* Default-attack timing also gates the LOCKJAW laser. */
     gate = (uint8_t)(bw_game.boss_phase ? 31u : 55u);
-    if ((o->timer & gate) == 0u) {
-        spawn_laser_column(x, (int16_t)(y + 14), 1u);
-        if (bw_game.boss_phase == 1u) x = (int16_t)(x + ((o->timer & 32u) ? -18 : 18));
-        fire_enemy_shot(x, (int16_t)(y + 10),
-            bw_game.boss_phase == 1u ? ((o->timer & 32u) ? BW_FIX(1) : (int16_t)-BW_FIX(1)) : 0,
-            difficulty_bullet_speed(),
-            (uint8_t)(bw_game.boss_phase == 2u));
-    }
+    if ((o->timer & gate) == 0u) spawn_laser_column(x, (int16_t)(y + 14), 1u);
+    update_boss_default_attack(o, x, y);
 }
 
 static void update_boss_cinder_tread(BWObject *o, BWVelocity *v, int16_t x, int16_t y, uint8_t phase_changed) {

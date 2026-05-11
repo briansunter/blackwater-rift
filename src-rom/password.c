@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include "game-logic.h"
+#include "game-logic-internal.h"
 
 static const char password_chars[] = "0123456789ABCDEFGHIJKLMNOPQRSTUV";
 static const char weapon_code_chars[] = "NFDMS";
@@ -14,12 +15,6 @@ static uint8_t pass_value(char c) {
         if (password_chars[i] == c) return i;
     }
     return 0xffu;
-}
-
-static uint8_t password_lives(uint8_t difficulty) {
-    if (difficulty == BW_DIFFICULTY_CADET) return 5u;
-    if (difficulty == BW_DIFFICULTY_ACE) return 2u;
-    return 3u;
 }
 
 static uint8_t password_editable_at(uint8_t cursor) {
@@ -96,8 +91,8 @@ uint8_t bw_load_password(const char *password) BW_PASSWORD_BANKED {
     if (bw_game.weapon_power == 0u) bw_game.weapon_power = 1u;
     bw_game.speed_level = speed;
     bw_game.medals = (uint8_t)(medal & 0x3fu);
-    bw_game.lives = lives ? lives : password_lives(diff);
-    bw_game.continues_left = (diff == BW_DIFFICULTY_ACE) ? 1u : password_lives(diff);
+    bw_game.lives = lives ? lives : difficulty_lives(diff);
+    bw_game.continues_left = (diff == BW_DIFFICULTY_ACE) ? 1u : difficulty_lives(diff);
     bw_game.practice_unlocked = (uint8_t)(stage >= 2u);
     return 1u;
 }
