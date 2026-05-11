@@ -7,7 +7,7 @@
 
 #define BG_TILE_COUNT 14u
 #define FONT_BASE 32u
-#define FONT_COUNT 43u
+#define FONT_COUNT 44u
 #define SPRITE_BASE 96u
 #define SPRITE_TILE_COUNT 84u
 #define LOGO_BASE 180u
@@ -111,6 +111,7 @@ static uint8_t font_tile_for(char c) {
     if (c == ':') return FONT_BASE + 37u;
     if (c == '-') return FONT_BASE + 38u;
     if (c == '@') return FONT_BASE + 42u;
+    if (c == '>') return FONT_BASE + 43u;
     return FONT_BASE + 36u;
 }
 
