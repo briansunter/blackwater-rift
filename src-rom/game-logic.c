@@ -1485,12 +1485,12 @@ static uint8_t update_title(uint8_t mask) {
 static uint8_t update_options(uint8_t mask) {
     if (edge_pressed(mask, 0x01u) && bw_game.option_choice) bw_game.option_choice--;
     if (edge_pressed(mask, 0x02u) && bw_game.option_choice < 2u) bw_game.option_choice++;
-    if (edge_pressed(mask, 0x04u) || edge_pressed(mask, 0x08u) || edge_pressed(mask, 0x10u) || edge_pressed(mask, 0x20u)) {
+    if (edge_pressed(mask, 0x04u) || edge_pressed(mask, 0x08u) || edge_pressed(mask, 0x10u)) {
         if (bw_game.option_choice == 0u) bw_game.difficulty = (uint8_t)((bw_game.difficulty + 1u) % 3u);
         else if (bw_game.option_choice == 1u) bw_game.button_layout ^= 1u;
         else if (bw_game.sound_test_unlocked) bw_game.last_sfx = BW_SFX_PLAYER_SHOT;
     }
-    if (edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x80u)) return BW_SCENE_TITLE;
+    if (edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x80u) || edge_pressed(mask, 0x20u)) return BW_SCENE_TITLE;
     return BW_SCENE_OPTIONS;
 }
 
@@ -1528,8 +1528,8 @@ static uint8_t update_password(uint8_t mask) {
     if (bw_game.password_error_timer) bw_game.password_error_timer--;
 
     if (!bw_game.password_mode) {
-        if (edge_pressed(mask, 0x80u)) return BW_SCENE_TITLE;
-        if (edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x10u) || edge_pressed(mask, 0x20u)) {
+        if (edge_pressed(mask, 0x80u) || edge_pressed(mask, 0x20u)) return BW_SCENE_TITLE;
+        if (edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x10u)) {
             if (bw_game.stage + 1u < BW_STAGE_COUNT && bw_game.boss_defeated) {
                 return bw_start_stage((uint8_t)(bw_game.stage + 1u));
             }
@@ -1538,7 +1538,7 @@ static uint8_t update_password(uint8_t mask) {
         return BW_SCENE_PASSWORD;
     }
 
-    if (edge_pressed(mask, 0x80u)) return BW_SCENE_TITLE;
+    if (edge_pressed(mask, 0x80u) || edge_pressed(mask, 0x20u)) return BW_SCENE_TITLE;
     if (edge_pressed(mask, 0x04u)) bw_game.password_cursor = bw_password_next_cursor(bw_game.password_cursor, -1);
     if (edge_pressed(mask, 0x08u)) bw_game.password_cursor = bw_password_next_cursor(bw_game.password_cursor, 1);
     if (edge_pressed(mask, 0x01u)) {
@@ -1555,7 +1555,7 @@ static uint8_t update_password(uint8_t mask) {
             (uint8_t)(bw_game.password_cursor == 10u));
         bw_game.password_error_timer = 0u;
     }
-    if (edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x10u) || edge_pressed(mask, 0x20u)) {
+    if (edge_pressed(mask, 0x40u) || edge_pressed(mask, 0x10u)) {
         if (bw_load_password(bw_game.password)) {
             bw_game.run_mode = BW_MODE_MAIN_MISSION;
             bw_game.score = 0u;
