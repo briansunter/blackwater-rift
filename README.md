@@ -3,9 +3,19 @@
 > A monochrome, top-down forced-scrolling shooter for the original Game Boy Pocket — and a browser shell that runs the same ROM on your phone or laptop.
 
 <p align="center">
-  <img alt="Title screen running in the browser" src="docs/screenshots/chassis-title.png" width="48%" />
+  <a href="https://briansunter.github.io/blackwater-rift/"><strong>▶ Play in browser</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/briansunter/blackwater-rift">GitHub</a>
+</p>
+
+<p align="center">
+  <a href="https://briansunter.github.io/blackwater-rift/">
+    <img alt="Title screen running in the browser" src="docs/screenshots/chassis-title.png" width="48%" />
+  </a>
   &nbsp;
-  <img alt="Sunken Docks (Stage 1) running in the browser" src="docs/screenshots/chassis-ingame.png" width="48%" />
+  <a href="https://briansunter.github.io/blackwater-rift/">
+    <img alt="Sunken Docks (Stage 1) running in the browser" src="docs/screenshots/chassis-ingame.png" width="48%" />
+  </a>
 </p>
 
 Pilot the **S-09 Wisp**, a fragile experimental skimmer, through six vertically-scrolling stages of flooded ruins, mutated reefs, and machine swamps. Charge shots, drop screen-clearing bombs, dodge readable enemy patterns, and break the Rift before it opens. The cartridge is a real `.gb` ROM (64 KB, MBC1 + RAM + battery) — it boots on any Game Boy emulator and on real hardware.
