@@ -78,7 +78,13 @@ export function createCanvasScreen(canvas) {
 }
 
 export function createAudioPreference({ storage, key }) {
-  let muted = storage.getItem(key) === "1";
+  let stored = null;
+  try {
+    stored = storage.getItem(key);
+  } catch {
+    // Private browsing and embedded webviews can deny storage access.
+  }
+  let muted = stored === null || stored === "1";
 
   return {
     get muted() {
@@ -87,7 +93,11 @@ export function createAudioPreference({ storage, key }) {
 
     setMuted(value) {
       muted = Boolean(value);
-      storage.setItem(key, muted ? "1" : "0");
+      try {
+        storage.setItem(key, muted ? "1" : "0");
+      } catch {
+        // Audio preference remains valid for this page even if persistence fails.
+      }
     }
   };
 }

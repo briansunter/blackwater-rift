@@ -402,7 +402,7 @@ static void render_options(void) {
     draw_text(5u, 7u, ui_difficulty_names[bw_game.difficulty]);
     draw_marker(9u, (uint8_t)(bw_game.option_choice == 1u));
     draw_text(5u, 9u, "BUTTONS");
-    draw_text(5u, 10u, bw_game.button_layout ? "A FIRE" : "B FIRE");
+    draw_text(5u, 10u, bw_game.button_layout ? "B FIRE" : "A FIRE");
     draw_marker(12u, (uint8_t)(bw_game.option_choice == 2u));
     draw_text(5u, 12u, bw_game.sound_test_unlocked ? "SOUND TEST" : "BACK");
 }
@@ -543,14 +543,15 @@ static void render_password(void) {
 
 static void render_game_over(void) {
     clear_screen(BW_TILE_EMPTY);
-    draw_center(4u, "END");
-    draw_score_6(7u, 7u);
+    draw_center(3u, "SIGNAL LOST");
+    draw_text(4u, 6u, "SCORE");
+    draw_score_6(10u, 6u);
     if (bw_game.continues_left) {
-        draw_center(10u, "C");
-        draw_text(6u, 12u, bw_game.title_choice == 0u ? ">Y" : " Y");
-        draw_text(11u, 12u, bw_game.title_choice == 1u ? ">N" : " N");
+        draw_center(9u, "CONTINUE?");
+        draw_text(4u, 12u, bw_game.title_choice == 0u ? ">YES" : " YES");
+        draw_text(11u, 12u, bw_game.title_choice == 1u ? ">NO" : " NO");
     } else {
-        draw_center(11u, "X");
+        draw_center(9u, "THE SEA CLOSES");
     }
 }
 
@@ -558,13 +559,14 @@ static void render_ending(void) {
     clear_screen(BW_TILE_EMPTY);
     if ((bw_game.medals & 0x3fu) == 0x3fu) {
         /* Full good ending: BELOW SILENCE / OLD CITY LIGHTS / RIFT SEALED */
-        draw_center(4u, "BELOW");
-        draw_center(6u, "LIGHTS");
-        draw_center(11u, "SEALED");
+        draw_center(4u, "BELOW SILENCE");
+        draw_center(6u, "OLD CITY LIGHTS");
+        draw_center(11u, "RIFT SEALED");
     } else {
         /* Full normal ending: THE SIGNAL FADES / THE SEA IS QUIET / FOR NOW */
-        draw_center(5u, "SIGNAL");
-        draw_center(7u, "QUIET");
+        draw_center(4u, "THE SIGNAL FADES");
+        draw_center(7u, "THE SEA IS QUIET");
+        draw_center(10u, "FOR NOW");
     }
 }
 
@@ -671,8 +673,6 @@ static void play_sfx(uint8_t sfx) {
         case BW_SFX_PLAYER_SHOT: play_square(1812u, 3u, AUDLEN_DUTY_25); break;
         case BW_SFX_CHARGE_START: play_square(1881u, 2u, AUDLEN_DUTY_12_5); break;
         case BW_SFX_CHARGE_FULL: play_square(1923u, 5u, AUDLEN_DUTY_50); break;
-        case BW_SFX_POD_LAUNCH: play_square(1547u, 4u, AUDLEN_DUTY_75); break;
-        case BW_SFX_POD_RECALL: play_square(1673u, 4u, AUDLEN_DUTY_12_5); break;
         case BW_SFX_PICKUP: play_square(1881u, 5u, AUDLEN_DUTY_25); break;
         case BW_SFX_WARNING: play_square(1452u, 5u, AUDLEN_DUTY_50); break;
         case BW_SFX_PLAYER_DEATH: play_noise(0x76u, 9u); break;

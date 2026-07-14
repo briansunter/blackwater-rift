@@ -4,7 +4,7 @@ Status: Accepted (2026-05-08)
 
 ## Context
 
-`src-rom/game-logic.h:277–288` ends with a block of declarations gated by `#ifndef __SDCC`:
+`src-rom/game-logic.h` previously ended with a block of declarations gated by `#ifndef __SDCC`:
 
 ```c
 #ifndef __SDCC
@@ -12,6 +12,7 @@ uint8_t bw_current_music_track(void) BW_BANKED;
 const char *bw_stage_name(uint8_t stage) BW_BANKED;
 const char *bw_difficulty_name(uint8_t difficulty) BW_BANKED;
 void bw_test_collect_pickup(uint8_t pickup);
+void bw_test_award_score(uint16_t points);
 void bw_test_spawn_enemy_shot(int16_t x, int16_t y, uint8_t heavy);
 void bw_test_spawn_enemy(uint8_t type, int16_t x, int16_t y);
 void bw_test_spawn_player_shot(int16_t x, int16_t y, uint8_t power);
@@ -21,7 +22,7 @@ int16_t bw_test_player_vy(void);
 #endif
 ```
 
-These exist because the host test harness (`make test-c`) needs two capabilities the production gameplay surface deliberately doesn't expose:
+The test header now also owns host-only pool/background inspection helpers (`bw_live_objects`, `bw_count_objects`, `bw_count_objects_of`, and `bw_build_bg`). These exist because the host test harness (`make test-c`) needs two capabilities the production gameplay surface deliberately doesn't expose:
 
 1. **Setup hatches** — construct exact scenarios (`bw_test_spawn_enemy(BW_ENEMY_REEF_TURRET, 80, 80)`, `bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 80, 122)`, `bw_test_collect_pickup(BW_PICKUP_POWER)`) that normal game flow doesn't easily produce. Production spawns through the wave system; production positions the player through input + physics; production collects pickups through collision.
 2. **Introspection hatches** — read internal state (`bw_test_enemy_hp`, `bw_test_player_vy`) for assertions. Production never reads these.
@@ -39,7 +40,7 @@ ADR-0007 simultaneously left a path open for future per-actor test exposure ("de
 
 **Test-only declarations move out of production-facing public headers and into dedicated `*-test.h` headers.** Specifically:
 
-- A new `src-rom/game-logic-test.h` holds the existing 10 `#ifndef __SDCC` declarations from `game-logic.h:277–288`. The `#ifndef __SDCC` guard wraps the file's contents.
+- `src-rom/game-logic-test.h` holds the host-only setup, introspection, and test-background declarations. The `#ifndef __SDCC` guard wraps the file's contents.
 - `src-rom/game-logic.h` becomes test-free: the trailing `#ifndef __SDCC` block is removed.
 - `test/c/test_logic.c` adds `#include "game-logic-test.h"` alongside its existing `#include "game-logic.h"`.
 - `src-rom/main.c` includes only `game-logic.h` (unchanged). The new test header is invisible to production.

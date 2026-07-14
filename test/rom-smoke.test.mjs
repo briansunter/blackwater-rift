@@ -83,6 +83,7 @@ test("implementation uses fixed-size object pool and advertises the specificatio
   assert.match(header, /BW_STAGE_COUNT 6u/);
   assert.match(header, /BW_WEAPON_COUNT 5u/);
   assert.match(header, /BW_ENEMY_TYPE_COUNT 12u/);
+  assert.doesNotMatch(header, /BW_OBJ_POD|BW_SFX_POD/);
   assert.match(logic, /SUNKEN DOCKS/);
   assert.match(logic, /GLASS REEF/);
   assert.match(logic, /RIFT HEART/);
@@ -109,6 +110,10 @@ test("implementation uses fixed-size object pool and advertises the specificatio
   assert.match(main, /BELOW SILENCE/);
   assert.match(main, /OLD CITY LIGHTS/);
   assert.match(main, /RIFT SEALED/);
+  assert.match(main, /SIGNAL LOST/);
+  assert.match(main, /CONTINUE\?/);
+  assert.match(main, /THE SEA CLOSES/);
+  assert.match(main, /button_layout \? "B FIRE" : "A FIRE"/);
   assert.match(makefile, /src-rom\/game-logic.c/);
   assert.match(spec, /Full Version Content Checklist/);
   assert.match(spec, /If the player has fewer than all Rift Medals/);

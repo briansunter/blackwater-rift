@@ -4,6 +4,10 @@
 #include "game-logic.h"
 #include "game-logic-internal.h"
 
+#ifndef __SDCC
+#include "game-logic-test.h"
+#endif
+
 #define BW_TILE_PX 8u
 #define BW_PLAY_TOP 16u
 #define BW_PLAYER_MIN_X 8
@@ -137,7 +141,7 @@ static uint8_t fire_bit(void) {
     return (bw_game.button_layout == BW_LAYOUT_ALTERNATE) ? 0x20u : 0x10u;
 }
 
-static uint8_t pod_bit(void) {
+static uint8_t bomb_bit(void) {
     return (bw_game.button_layout == BW_LAYOUT_ALTERNATE) ? 0x10u : 0x20u;
 }
 
@@ -341,6 +345,31 @@ static uint8_t tile_at_screen(uint8_t x_px, uint8_t y_px) {
     return stage_tile_at(bw_game.stage, tx, row);
 }
 
+static uint8_t player_overlaps_tile_kind(BWPosition *p, uint8_t hazard) {
+    int16_t x;
+    int16_t y;
+    uint8_t left;
+    uint8_t right;
+    uint8_t top;
+    uint8_t bottom;
+    uint8_t tile;
+
+    x = (int16_t)(p->x >> BW_FP_SHIFT);
+    y = (int16_t)(p->y >> BW_FP_SHIFT);
+    left = (uint8_t)(x - 4);
+    right = (uint8_t)(x + 3);
+    top = (uint8_t)(y - 4);
+    bottom = (uint8_t)(y + 3);
+    tile = tile_at_screen(left, top);
+    if (hazard ? tile_hazard(tile) : tile_solid(tile)) return 1u;
+    tile = tile_at_screen(right, top);
+    if (hazard ? tile_hazard(tile) : tile_solid(tile)) return 1u;
+    tile = tile_at_screen(left, bottom);
+    if (hazard ? tile_hazard(tile) : tile_solid(tile)) return 1u;
+    tile = tile_at_screen(right, bottom);
+    return (uint8_t)(hazard ? tile_hazard(tile) : tile_solid(tile));
+}
+
 static uint8_t shot_open_terrain(int16_t x_px, int16_t y_px, uint8_t w, uint8_t h) {
     uint16_t row;
     uint8_t tx;
@@ -365,7 +394,7 @@ static uint8_t shot_open_terrain(int16_t x_px, int16_t y_px, uint8_t w, uint8_t 
             pickup = BW_PICKUP_RIFT_MEDAL;
             bw_game.medal_spawned = 1u;
         }
-        spawn_pickup(pickup, (int16_t)((tx << 3u) + 4u), (int16_t)ty);
+        spawn_pickup(pickup, (int16_t)((uint16_t)tx * 8u + 4u), (int16_t)ty);
     }
     set_sfx(BW_SFX_ENEMY_HIT);
     return 1u;
@@ -426,6 +455,11 @@ static BWVelocity *vel_of(BWHandle h) {
 static BWObject *obj_of(BWHandle h) {
     if (!bw_handle_live(h)) return 0;
     return &bw_pool[BW_HANDLE_SLOT(h)].obj;
+}
+
+void mark_boss_guard(BWHandle h) {
+    BWObject *o = obj_of(h);
+    if (o != 0) o->flags |= BW_FLAG_BOSS_GUARD;
 }
 
 static BWCollider *col_of(BWHandle h) {
@@ -517,13 +551,15 @@ void spawn_explosion(int16_t x, int16_t y) {
 }
 
 static void award_score(uint16_t points) {
+    uint8_t chain;
     uint8_t mult;
+    chain = bw_game.chain_count < 99u ? (uint8_t)(bw_game.chain_count + 1u) : bw_game.chain_count;
     mult = 1u;
-    if (bw_game.chain_count >= 10u) mult = 4u;
-    else if (bw_game.chain_count >= 6u) mult = 3u;
-    else if (bw_game.chain_count >= 3u) mult = 2u;
+    if (chain >= 10u) mult = 4u;
+    else if (chain >= 6u) mult = 3u;
+    else if (chain >= 3u) mult = 2u;
     bw_game.score += (uint32_t)points * (uint32_t)mult;
-    if (bw_game.chain_count < 99u) bw_game.chain_count++;
+    bw_game.chain_count = chain;
     bw_game.chain_timer = BW_CHAIN_TIME;
 }
 
@@ -591,7 +627,7 @@ static void spawn_pickup(uint8_t pickup, int16_t x, int16_t y) {
 }
 
 void cinder_tread_removed(BWObject *enemy) {
-    if (bw_game.stage != BW_BOSS_CINDER_TREAD || enemy->subtype != BW_ENEMY_GATE_WALKER) return;
+    if (bw_game.stage != BW_BOSS_CINDER_TREAD || enemy->subtype != BW_ENEMY_GATE_WALKER || !(enemy->flags & BW_FLAG_BOSS_GUARD)) return;
     if (bw_game.boss_guard) bw_game.boss_guard--;
 }
 
@@ -607,6 +643,9 @@ static void enemy_destroyed(BWObject *enemy, int16_t x, int16_t y) {
         spawn_object(BW_OBJ_ENEMY_SHOT, 0u, x, y, speed, speed, 1, 18u, 4u, 4u);
         spawn_object(BW_OBJ_ENEMY_SHOT, 0u, x, y, (int16_t)-speed, speed, 1, 18u, 4u, 4u);
         spawn_object(BW_OBJ_ENEMY_SHOT, 0u, x, y, 0, speed, 1, 18u, 4u, 4u);
+    } else if (enemy->subtype == BW_ENEMY_CHAIN_MINE) {
+        fire_enemy_shot(x, y, BW_FIX(1), BW_FIX(1), 1u);
+        fire_enemy_shot(x, y, (int16_t)-BW_FIX(1), BW_FIX(1), 1u);
     } else if (enemy->subtype == BW_ENEMY_SKIM_DART && bw_game.stage == 5u) {
         fire_enemy_shot(x, y, 0, difficulty_bullet_speed(), 0u);
     } else if (enemy->subtype == BW_ENEMY_SHELLBACK && bw_game.stage == 5u) {
@@ -793,7 +832,7 @@ BWHandle spawn_enemy(uint8_t type, int16_t x, int16_t y, int8_t pattern) {
     return e;
 }
 
-static void spawn_midboss(void) {
+static uint8_t spawn_midboss(void) {
     static const uint8_t midboss_types[BW_STAGE_COUNT] = {
         BW_ENEMY_REEF_TURRET,
         BW_ENEMY_CHAIN_MINE,
@@ -816,28 +855,31 @@ static void spawn_midboss(void) {
         }
     }
     set_sfx(BW_SFX_WARNING);
+    return (uint8_t)!BW_HANDLE_IS_NULL(e);
 }
 
 static uint8_t boss_sprite_base(uint8_t boss) {
     return (uint8_t)(60u + (uint8_t)(boss * 4u));
 }
 
-static void spawn_boss(void) {
+static uint8_t spawn_boss(void) {
     BWHandle e;
     uint8_t boss;
+    uint16_t max_hp;
     boss = bw_game.stage;
+    max_hp = (uint16_t)(46u + (uint16_t)boss * 20u);
+    if (boss == BW_BOSS_BLACKWATER_CORE) max_hp = 132u;
+    e = spawn_object(BW_OBJ_BOSS_PART, boss, 80, 35, BW_FIX(1), 0, (int16_t)max_hp, boss_sprite_base(boss), 28u, 18u);
+    if (BW_HANDLE_IS_NULL(e)) return 0u;
     bw_game.checkpoint = 2u;
     bw_game.boss_spawned = 1u;
     bw_game.boss_phase = 0u;
     bw_game.boss_timer = 0u;
-    bw_game.boss_max_hp = (uint16_t)(46u + (uint16_t)boss * 20u);
-    if (boss == BW_BOSS_BLACKWATER_CORE) bw_game.boss_max_hp = 132u;
-    bw_game.boss_hp = bw_game.boss_max_hp;
-    e = spawn_object(BW_OBJ_BOSS_PART, boss, 80, 35, BW_FIX(1), 0, (int16_t)bw_game.boss_max_hp, boss_sprite_base(boss), 28u, 18u);
-    if (!BW_HANDLE_IS_NULL(e)) {
-        bw_game.boss = e;
-    }
+    bw_game.boss_max_hp = max_hp;
+    bw_game.boss_hp = max_hp;
+    bw_game.boss = e;
     set_sfx(BW_SFX_WARNING);
+    return 1u;
 }
 
 static void stage_wave(uint8_t stage, uint8_t wave) {
@@ -898,10 +940,13 @@ static void collect_pickup(uint8_t type) {
     } else if (type == BW_PICKUP_BOMB) {
         if (bw_game.bombs < 9u) bw_game.bombs++;
     } else if (type == BW_PICKUP_1UP) {
-        if (bw_game.lives < 9u) bw_game.lives++;
+        if (bw_game.lives < BW_MAX_LIVES) bw_game.lives++;
     } else if (type == BW_PICKUP_RIFT_MEDAL) {
-        bw_game.medals |= (uint8_t)(1u << bw_game.stage);
-        bw_game.score += 5000u;
+        uint8_t medal_bit = (uint8_t)(1u << bw_game.stage);
+        if (!(bw_game.medals & medal_bit)) {
+            bw_game.medals |= medal_bit;
+            bw_game.score += 5000u;
+        }
     }
     set_sfx(BW_SFX_PICKUP);
 }
@@ -909,6 +954,10 @@ static void collect_pickup(uint8_t type) {
 #ifndef __SDCC
 void bw_test_collect_pickup(uint8_t pickup) {
     collect_pickup(pickup);
+}
+
+void bw_test_award_score(uint16_t points) {
+    award_score(points);
 }
 
 void bw_test_spawn_enemy_shot(int16_t x, int16_t y, uint8_t heavy) {
@@ -960,13 +1009,10 @@ static void update_player(uint8_t mask) {
     int32_t old_x;
     int32_t old_y;
     uint8_t fbit;
-    uint8_t pbit;
+    uint8_t bbit;
     uint8_t fire_down;
     uint8_t fire_pressed;
     uint8_t fire_released;
-    int16_t px;
-    int16_t py;
-    uint8_t tile;
 
     p = pos_of(bw_game.player);
     v = vel_of(bw_game.player);
@@ -985,10 +1031,7 @@ static void update_player(uint8_t mask) {
     old_x = p->x;
     p->x += v->x;
     p->x = clamp_fix_i32(p->x, BW_PLAYER_MIN_X, BW_PLAYER_MAX_X);
-    px = (int16_t)(p->x >> BW_FP_SHIFT);
-    py = (int16_t)(p->y >> BW_FP_SHIFT);
-    tile = tile_at_screen((uint8_t)px, (uint8_t)py);
-    if (tile_solid(tile)) {
+    if (player_overlaps_tile_kind(p, 0u)) {
         p->x = old_x;
         v->x = 0;
     }
@@ -996,20 +1039,14 @@ static void update_player(uint8_t mask) {
     old_y = p->y;
     p->y += v->y;
     p->y = clamp_fix_i32(p->y, BW_PLAYER_MIN_Y, BW_PLAYER_MAX_Y);
-    px = (int16_t)(p->x >> BW_FP_SHIFT);
-    py = (int16_t)(p->y >> BW_FP_SHIFT);
-    tile = tile_at_screen((uint8_t)px, (uint8_t)py);
-    if (tile_solid(tile)) {
+    if (player_overlaps_tile_kind(p, 0u)) {
         p->y = old_y;
         v->y = 0;
-        px = (int16_t)(p->x >> BW_FP_SHIFT);
-        py = (int16_t)(p->y >> BW_FP_SHIFT);
-        tile = tile_at_screen((uint8_t)px, (uint8_t)py);
     }
-    if (tile_hazard(tile)) player_hit();
+    if (player_overlaps_tile_kind(p, 1u)) player_hit();
 
     fbit = fire_bit();
-    pbit = pod_bit();
+    bbit = bomb_bit();
     fire_down = (uint8_t)((mask & fbit) != 0u);
     fire_pressed = edge_pressed(mask, fbit);
     fire_released = (uint8_t)(((mask & fbit) == 0u) && ((bw_game.last_input_mask & fbit) != 0u));
@@ -1035,7 +1072,7 @@ static void update_player(uint8_t mask) {
         bw_game.charge_pinged = 0u;
     }
 
-    if (edge_pressed(mask, pbit) && bw_game.bombs > 0u) {
+    if (edge_pressed(mask, bbit) && bw_game.bombs > 0u) {
         detonate_bomb();
     }
 }
@@ -1065,11 +1102,11 @@ static void update_objects(void) {
                     if (o->timer) o->timer--;
                     if (o->timer == 0u) {
                         p->x -= BW_FIX(8);
-                        spawn_player_shot((int16_t)((p->x >> BW_FP_SHIFT) + 16), (int16_t)(p->y >> BW_FP_SHIFT), BW_FIX(1), 0, o->hp, BW_FLAG_PIERCING, 14u);
-                        spawn_player_shot((int16_t)(p->x >> BW_FP_SHIFT), (int16_t)(p->y >> BW_FP_SHIFT), (int16_t)-BW_FIX(1), 0, o->hp, BW_FLAG_PIERCING, 14u);
+                        spawn_player_shot((int16_t)((p->x >> BW_FP_SHIFT) + 16), (int16_t)(p->y >> BW_FP_SHIFT), BW_FIX(1), 0, (uint8_t)o->hp, BW_FLAG_PIERCING, 14u);
+                        spawn_player_shot((int16_t)(p->x >> BW_FP_SHIFT), (int16_t)(p->y >> BW_FP_SHIFT), (int16_t)-BW_FIX(1), 0, (uint8_t)o->hp, BW_FLAG_PIERCING, 14u);
                         if (o->flags & BW_FLAG_PIERCING) {
-                            spawn_player_shot((int16_t)((p->x >> BW_FP_SHIFT) + 8), (int16_t)((p->y >> BW_FP_SHIFT) - 8), 0, (int16_t)-BW_FIX(1), o->hp, BW_FLAG_PIERCING, 14u);
-                            spawn_player_shot((int16_t)((p->x >> BW_FP_SHIFT) + 8), (int16_t)((p->y >> BW_FP_SHIFT) + 8), 0, BW_FIX(1), o->hp, BW_FLAG_PIERCING, 14u);
+                            spawn_player_shot((int16_t)((p->x >> BW_FP_SHIFT) + 8), (int16_t)((p->y >> BW_FP_SHIFT) - 8), 0, (int16_t)-BW_FIX(1), (uint8_t)o->hp, BW_FLAG_PIERCING, 14u);
+                            spawn_player_shot((int16_t)((p->x >> BW_FP_SHIFT) + 8), (int16_t)((p->y >> BW_FP_SHIFT) + 8), 0, BW_FIX(1), (uint8_t)o->hp, BW_FLAG_PIERCING, 14u);
                         }
                         bw_pool_despawn(entity);
                         continue;
@@ -1236,6 +1273,10 @@ static void update_stage_flow(void) {
                     bw_game.boss_trial_stage++;
                     bw_game.pending_scene = start_boss_trial_stage(bw_game.boss_trial_stage);
                 }
+            } else if (bw_game.run_mode == BW_MODE_PRACTICE) {
+                /* Practice is replay-only: do not advance campaign progress or
+                 * create a password from a practice clear. */
+                bw_game.pending_scene = BW_SCENE_TITLE;
             } else if (bw_game.stage + 1u >= BW_STAGE_COUNT) {
                 bw_game.highest_stage = BW_STAGE_COUNT - 1u;
                 bw_game.boss_trial_unlocked = 1u;
@@ -1261,10 +1302,16 @@ static void update_stage_flow(void) {
     }
 
     if (!bw_game.boss_spawned) {
+        /* The boss gets first claim on a freed pool slot at the stage boundary.
+         * Retrying a failed midboss or wave spawn here could starve the boss
+         * forever when the pool is full. */
+        if (bw_game.stage_timer >= BW_NORMAL_STAGE_END) {
+            spawn_boss();
+            return;
+        }
         if (bw_game.stage_timer >= BW_MID_STAGE_CHECKPOINT && bw_game.checkpoint < 1u) bw_game.checkpoint = 1u;
         if (!bw_game.midboss_spawned && bw_game.stage_timer >= BW_MID_STAGE_CHECKPOINT) {
-            spawn_midboss();
-            bw_game.midboss_spawned = 1u;
+            if (spawn_midboss()) bw_game.midboss_spawned = 1u;
         }
         if (bw_game.stage_timer >= bw_game.next_wave) {
             wave = (uint8_t)(bw_game.next_wave / 95u);
@@ -1274,7 +1321,6 @@ static void update_stage_flow(void) {
         if (bw_game.stage_timer >= (uint16_t)(BW_NORMAL_STAGE_END - BW_BOSS_WARNING_FRAMES) && bw_game.last_sfx != BW_SFX_WARNING) {
             set_sfx(BW_SFX_WARNING);
         }
-        if (bw_game.stage_timer >= BW_NORMAL_STAGE_END) spawn_boss();
     }
 }
 
@@ -1374,6 +1420,8 @@ uint8_t bw_start_practice(uint8_t stage) BW_BANKED {
     bw_game.speed_level = 1u;
     bw_game.shield = 0u;
     bw_game.bombs = 3u;
+    bw_game.score = 0u;
+    bw_game.medals = 0u;
     return bw_start_stage(stage);
 }
 
@@ -1385,6 +1433,10 @@ uint8_t bw_start_boss_trial(uint8_t difficulty) BW_BANKED {
     bw_game.weapon = BW_WEAPON_NEEDLE;
     bw_game.weapon_power = 2u;
     bw_game.speed_level = 1u;
+    bw_game.shield = 0u;
+    bw_game.bombs = 3u;
+    bw_game.score = 0u;
+    bw_game.medals = 0u;
     bw_game.boss_trial_stage = 0u;
     return start_boss_trial_stage(0u);
 }
@@ -1791,7 +1843,7 @@ void bw_format_hud(char *out_20_chars) BW_BANKED {
     if (out_20_chars == 0) return;
     memset(out_20_chars, ' ', 20u);
     out_20_chars[0] = 'L';
-    out_20_chars[1] = (char)('0' + bw_game.lives);
+    out_20_chars[1] = (char)('0' + (bw_game.lives > BW_MAX_LIVES ? BW_MAX_LIVES : bw_game.lives));
     out_20_chars[3] = 'P';
     out_20_chars[4] = (char)('0' + bw_game.weapon_power);
     out_20_chars[6] = 'B';
@@ -1808,9 +1860,9 @@ uint8_t bw_boss_health_segments(void) BW_BANKED {
 
 #ifndef __SDCC
 uint8_t bw_current_music_track(void) BW_BANKED {
-    if (bw_game.scene == BW_SCENE_SPLASH || bw_game.scene == BW_SCENE_TITLE ||
-        bw_game.scene == BW_SCENE_OPTIONS || bw_game.scene == BW_SCENE_PASSWORD ||
-        bw_game.scene == BW_SCENE_STAGE_SELECT) return 1u;
+    if (bw_game.scene == BW_SCENE_TITLE) return 1u;
+    if (bw_game.scene == BW_SCENE_SPLASH || bw_game.scene == BW_SCENE_OPTIONS ||
+        bw_game.scene == BW_SCENE_PASSWORD || bw_game.scene == BW_SCENE_STAGE_SELECT) return 0u;
     if (bw_game.scene == BW_SCENE_GAME_OVER) return 11u;
     if (bw_game.scene == BW_SCENE_ENDING) return 10u;
     if (bw_game.boss_spawned) {

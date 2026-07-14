@@ -3,6 +3,7 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [master]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -29,11 +30,11 @@ jobs:
       - name: Install GBDK
         run: bash scripts/setup-gbdk.sh
 
-      - name: Build ROM
-        run: make
-
       - name: Install web deps
-        run: npm install
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
 
       - name: Build site
         run: npm run build:web
@@ -46,6 +47,7 @@ jobs:
 
   deploy:
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

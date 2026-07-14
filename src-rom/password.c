@@ -82,7 +82,7 @@ uint8_t bw_load_password(const char *password) BW_PASSWORD_BANKED {
     power = (uint8_t)((c2 >> 3u) & 3u);
     speed = (uint8_t)((c2 >> 1u) & 3u);
     medal = (uint8_t)(((c2 & 1u) << 5u) | (c3 & 31u));
-    sum = (uint8_t)(stage ^ (diff << 3u) ^ (lives << 1u) ^ (weapon << 2u) ^ (power << 4u) ^ (speed << 5u) ^ medal ^ 0x2au);
+    sum = (uint8_t)((uint32_t)stage ^ ((uint32_t)diff << 3u) ^ ((uint32_t)lives << 1u) ^ ((uint32_t)weapon << 2u) ^ ((uint32_t)power << 4u) ^ ((uint32_t)speed << 5u) ^ (uint32_t)medal ^ 0x2au);
     if (expected != (sum & 31u)) return 0u;
     bw_game.difficulty = diff;
     bw_game.highest_stage = stage;
@@ -91,6 +91,12 @@ uint8_t bw_load_password(const char *password) BW_PASSWORD_BANKED {
     if (bw_game.weapon_power == 0u) bw_game.weapon_power = 1u;
     bw_game.speed_level = speed;
     bw_game.medals = (uint8_t)(medal & 0x3fu);
+    /* These are run-state fields, not password fields. Never leak a shield or
+     * bomb stock from the session that entered the password. */
+    bw_game.shield = 0u;
+    bw_game.bombs = 3u;
+    bw_game.score = 0u;
+    if (lives > BW_MAX_LIVES) lives = BW_MAX_LIVES;
     bw_game.lives = lives ? lives : difficulty_lives(diff);
     bw_game.continues_left = (diff == BW_DIFFICULTY_ACE) ? 1u : difficulty_lives(diff);
     bw_game.practice_unlocked = (uint8_t)(stage >= 2u);
@@ -112,16 +118,16 @@ void bw_make_password(char *out_password) BW_PASSWORD_BANKED {
     medal = bw_game.medals & 0x3fu;
     power = bw_game.weapon_power > 3u ? 3u : bw_game.weapon_power;
     speed = bw_game.speed_level > 3u ? 3u : bw_game.speed_level;
-    lives = bw_game.lives > 15u ? 15u : bw_game.lives;
-    sum = (uint8_t)((stage - 1u) ^ (diff << 3u) ^ (lives << 1u) ^ (bw_game.weapon << 2u) ^ (power << 4u) ^ (speed << 5u) ^ medal ^ 0x2au);
+    lives = bw_game.lives > BW_MAX_LIVES ? BW_MAX_LIVES : bw_game.lives;
+    sum = (uint8_t)((uint32_t)(stage - 1u) ^ ((uint32_t)diff << 3u) ^ ((uint32_t)lives << 1u) ^ ((uint32_t)bw_game.weapon << 2u) ^ ((uint32_t)power << 4u) ^ ((uint32_t)speed << 5u) ^ (uint32_t)medal ^ 0x2au);
     out_password[0] = 'W';
     out_password[1] = 'I';
     out_password[2] = 'S';
     out_password[3] = 'P';
     out_password[4] = '-';
     out_password[5] = pass_digit((uint8_t)(((stage - 1u) << 2u) | (diff & 3u)));
-    out_password[6] = pass_digit((uint8_t)((lives << 1u) | ((bw_game.weapon >> 2u) & 1u)));
-    out_password[7] = pass_digit((uint8_t)((power << 3u) | (speed << 1u) | ((medal >> 5u) & 1u)));
+    out_password[6] = pass_digit((uint8_t)(((uint32_t)lives << 1u) | ((bw_game.weapon >> 2u) & 1u)));
+    out_password[7] = pass_digit((uint8_t)(((uint32_t)power << 3u) | ((uint32_t)speed << 1u) | ((medal >> 5u) & 1u)));
     out_password[8] = '-';
     out_password[9] = pass_digit(medal & 31u);
     out_password[10] = weapon_code_chars[bw_game.weapon % BW_WEAPON_COUNT];

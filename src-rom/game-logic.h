@@ -22,9 +22,10 @@
 #define BW_BOSS_COUNT 6u
 #define BW_FP_SHIFT 8u
 #define BW_PASSWORD_LEN 12u
+#define BW_MAX_LIVES 9u
 #define BW_MAX_RENDER_SPRITES 40u
 #define BW_CHARGE_FULL 90u
-#define BW_FIX(v) ((int32_t)(v) << BW_FP_SHIFT)
+#define BW_FIX(v) ((int32_t)(v) * (1L << BW_FP_SHIFT))
 
 typedef struct BWInput {
     uint8_t up;
@@ -135,7 +136,6 @@ enum BWTile {
 
 enum BWObjectType {
     BW_OBJ_PLAYER = 1,
-    BW_OBJ_POD,
     BW_OBJ_PLAYER_SHOT,
     BW_OBJ_ENEMY,
     BW_OBJ_ENEMY_SHOT,
@@ -150,8 +150,6 @@ enum BWSfx {
     BW_SFX_PLAYER_SHOT,
     BW_SFX_CHARGE_START,
     BW_SFX_CHARGE_FULL,
-    BW_SFX_POD_LAUNCH,
-    BW_SFX_POD_RECALL,
     BW_SFX_ENEMY_HIT,
     BW_SFX_ENEMY_DESTROYED,
     BW_SFX_PLAYER_DEATH,
@@ -249,11 +247,7 @@ uint8_t bw_start_boss_trial(uint8_t difficulty) BW_BANKED;
 uint8_t bw_start_stage(uint8_t stage) BW_BANKED;
 void bw_update(const BWInput *input) BW_BANKED;
 
-uint8_t bw_live_objects(void) BW_BANKED;
-uint8_t bw_count_objects(uint8_t type) BW_BANKED;
-uint8_t bw_count_objects_of(uint8_t type, uint8_t subtype) BW_BANKED;
 uint8_t bw_collect_sprites(BWSpriteEntry *out, uint8_t max_count) BW_BANKED;
-void bw_build_bg(uint8_t *out_20x18) BW_BANKED;
 void bw_build_scrolled_bg(uint8_t *out_20x19) BW_BANKED;
 void bw_build_bg_row(uint8_t *out_20, uint16_t row) BW_BANKED;
 void bw_format_hud(char *out_20_chars) BW_BANKED;

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { test } from "node:test";
 
 import { CONTROL_BINDINGS, KEYBOARD_BINDINGS, ROM_URL } from "../src-web/constants.js";
-import { detectVerticalTearFrame } from "../src-web/emulator-runner.js";
+import { createAudioPreference, detectVerticalTearFrame } from "../src-web/emulator-runner.js";
 import { bindDirectionalPads, bindKeyboardControls, bindVirtualButtons } from "../src-web/input.js";
 import { base64ToBuffer, bufferToBase64, createSaveStore } from "../src-web/save-store.js";
 
@@ -35,6 +35,16 @@ test("constants point at the Blackwater Rift ROM and controls", () => {
   assert.equal(KEYBOARD_BINDINGS.KeyX, "a");
 });
 
+test("audio preference defaults to muted and survives storage failures", () => {
+  const preference = createAudioPreference({
+    storage: { getItem: () => null, setItem() { throw new Error("private mode"); } },
+    key: "audio"
+  });
+  assert.equal(preference.muted, true);
+  preference.setMuted(false);
+  assert.equal(preference.muted, false);
+});
+
 test("SaveStore round-trips optional emulator SRAM buffers", () => {
   const bytes = Uint8Array.from([1, 2, 3, 250]);
   const encoded = bufferToBase64(bytes.buffer);
@@ -61,11 +71,34 @@ test("SaveStore round-trips optional emulator SRAM buffers", () => {
   assert.deepEqual([...new Uint8Array(base64ToBuffer(storage.getItem("sram")))], [7, 8, 9]);
 });
 
+test("SaveStore contains browser storage failures", () => {
+  const warnings = [];
+  const logger = { warn(message) { warnings.push(message); } };
+  const readFailure = createSaveStore({
+    storage: { getItem() { throw new Error("private mode"); } },
+    key: "sram",
+    logger
+  });
+  assert.equal(readFailure.restore({}), false);
+
+  const writeFailure = createSaveStore({
+    storage: { setItem() { throw new Error("quota"); } },
+    key: "sram",
+    logger
+  });
+  assert.equal(writeFailure.persist({ getCartridgeSaveRam: () => Uint8Array.of(1).buffer }), false);
+  assert.equal(warnings.length, 2);
+});
+
 test("virtual buttons and keyboard bindings update emulator input", () => {
   const events = new Map();
+  let active = false;
   const button = {
     dataset: { key: "a" },
-    classList: { add() {}, remove() {} },
+    classList: {
+      add() { active = true; },
+      remove() { active = false; }
+    },
     addEventListener(type, listener) {
       events.set(type, listener);
     },
@@ -75,11 +108,18 @@ test("virtual buttons and keyboard bindings update emulator input", () => {
   };
   const input = { isPressingA: false, isPressingB: false };
   const unbindVirtual = bindVirtualButtons({ root: { querySelectorAll: () => [button] }, input });
-  events.get("pointerdown")({ preventDefault() {} });
+  events.get("pointerdown")({ pointerId: 1, preventDefault() {} });
+  events.get("pointerdown")({ pointerId: 2, preventDefault() {} });
   assert.equal(input.isPressingA, true);
-  events.get("pointerup")({ preventDefault() {} });
+  events.get("pointerup")({ pointerId: 1, preventDefault() {} });
+  assert.equal(input.isPressingA, true);
+  events.get("pointerup")({ pointerId: 2, preventDefault() {} });
   assert.equal(input.isPressingA, false);
+  events.get("pointerdown")({ pointerId: 3, preventDefault() {} });
+  assert.equal(active, true);
   unbindVirtual();
+  assert.equal(input.isPressingA, false);
+  assert.equal(active, false);
 
   const keyboardEvents = new Map();
   const unbindKeyboard = bindKeyboardControls({
@@ -94,8 +134,11 @@ test("virtual buttons and keyboard bindings update emulator input", () => {
     input
   });
   keyboardEvents.get("keydown")({ code: "KeyZ", preventDefault() {} });
+  keyboardEvents.get("keydown")({ code: "z", preventDefault() {} });
   assert.equal(input.isPressingB, true);
   keyboardEvents.get("keyup")({ code: "KeyZ", preventDefault() {} });
+  assert.equal(input.isPressingB, true);
+  keyboardEvents.get("blur")({});
   assert.equal(input.isPressingB, false);
   unbindKeyboard();
 });

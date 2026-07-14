@@ -15,6 +15,7 @@
 #define BW_FLAG_BOSS 0x10u
 #define BW_FLAG_BLOCKABLE 0x20u
 #define BW_FLAG_MINIBOSS 0x40u
+#define BW_FLAG_BOSS_GUARD 0x80u
 
 typedef struct BWPosition {
     int32_t x;
@@ -47,6 +48,7 @@ void move_downscreen_object(BWPosition *p, BWVelocity *v);
 void cinder_tread_removed(BWObject *enemy);
 
 BWPosition *pos_of(BWHandle h);
+void mark_boss_guard(BWHandle h);
 int16_t difficulty_bullet_speed(void);
 uint8_t difficulty_lives(uint8_t difficulty);
 uint16_t boss_time_bonus(void);

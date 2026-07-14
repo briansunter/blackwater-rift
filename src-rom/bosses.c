@@ -43,14 +43,23 @@ static void update_boss_lockjaw(BWObject *o, BWVelocity *v, int16_t x, int16_t y
     update_boss_default_attack(o, x, y);
 }
 
+static uint8_t spawn_cinder_guard(int16_t x, int16_t y, int8_t pattern) {
+    BWHandle e = spawn_enemy(BW_ENEMY_GATE_WALKER, x, y, pattern);
+    if (BW_HANDLE_IS_NULL(e)) return 0u;
+    mark_boss_guard(e);
+    return 1u;
+}
+
 static void update_boss_cinder_tread(BWObject *o, BWVelocity *v, int16_t x, int16_t y, uint8_t phase_changed) {
+    uint8_t spawned;
     (void)v;
     if (phase_changed && bw_game.boss_phase == 1u) {
-        bw_game.boss_guard = 4u;
-        spawn_enemy(BW_ENEMY_GATE_WALKER, 40, 12, -1);
-        spawn_enemy(BW_ENEMY_GATE_WALKER, 64, 14, -1);
-        spawn_enemy(BW_ENEMY_GATE_WALKER, 96, 14, 1);
-        spawn_enemy(BW_ENEMY_GATE_WALKER, 120, 12, 1);
+        spawned = 0u;
+        spawned += spawn_cinder_guard(40, 12, -1);
+        spawned += spawn_cinder_guard(64, 14, -1);
+        spawned += spawn_cinder_guard(96, 14, 1);
+        spawned += spawn_cinder_guard(120, 12, 1);
+        bw_game.boss_guard = spawned;
     }
     if (bw_game.boss_phase == 2u) {
         if ((o->timer & 63u) == 48u) spawn_laser_column(x, (int16_t)(y + 14), 0u);
@@ -91,7 +100,9 @@ static void update_boss_blackwater_core(BWObject *o, BWVelocity *v, int16_t x, i
         }
         if ((o->timer & 31u) == 0u) {
             BWPosition *pp = pos_of(bw_game.player);
-            fire_enemy_shot(x, y, ((int16_t)(pp->x >> BW_FP_SHIFT) < x) ? (int16_t)-BW_FIX(1) : BW_FIX(1), difficulty_bullet_speed(), 1u);
+            int16_t vx = BW_FIX(1);
+            if (pp != 0 && (int16_t)(pp->x >> BW_FP_SHIFT) < x) vx = (int16_t)-BW_FIX(1);
+            fire_enemy_shot(x, y, vx, difficulty_bullet_speed(), 1u);
         }
     } else if (bw_game.boss_phase == 2u) {
         if (bw_game.scroll_y < BW_STAGE_SCROLL_START) bw_game.scroll_y++;

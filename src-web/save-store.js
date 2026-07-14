@@ -24,23 +24,38 @@ export function base64ToBuffer(value) {
 export function createSaveStore({ storage, key, logger = console }) {
   return {
     restore(instance) {
-      const saved = storage.getItem(key);
+      let saved;
+      try {
+        saved = storage.getItem(key);
+      } catch (error) {
+        logger.warn("Could not read saved SRAM", error);
+        return false;
+      }
       if (!saved) return false;
       try {
         instance.setCartridgeSaveRam(base64ToBuffer(saved));
         return true;
       } catch (error) {
         logger.warn("Could not load saved SRAM", error);
-        storage.removeItem(key);
+        try {
+          storage.removeItem(key);
+        } catch (removeError) {
+          logger.warn("Could not remove invalid saved SRAM", removeError);
+        }
         return false;
       }
     },
 
     persist(instance) {
-      const sram = instance.getCartridgeSaveRam();
-      if (!sram) return false;
-      storage.setItem(key, bufferToBase64(sram));
-      return true;
+      try {
+        const sram = instance.getCartridgeSaveRam();
+        if (!sram) return false;
+        storage.setItem(key, bufferToBase64(sram));
+        return true;
+      } catch (error) {
+        logger.warn("Could not save SRAM", error);
+        return false;
+      }
     },
 
     bind(instance) {
@@ -50,4 +65,3 @@ export function createSaveStore({ storage, key, logger = console }) {
     }
   };
 }
-

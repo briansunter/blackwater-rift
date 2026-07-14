@@ -14,8 +14,8 @@ GBDK-2020 + SDCC is the only path to a real Game Boy ROM, but it's a slow, awkwa
 
 Concretely:
 
-- `BW_BANKED` and `BW_PASSWORD_BANKED` are macros that expand to `BANKED` under SDCC and to nothing under the host compiler (`game-logic.h:6-17`). Bank attributes are an SDCC-only concept; the host compiler never sees them.
-- Test-only helpers (`bw_test_collect_pickup`, `bw_test_spawn_enemy`, etc.) are exposed inside `#ifndef __SDCC` (`game-logic.h:277-288`). They are part of the public header but only compile on the host.
+- `BW_BANKED` and `BW_PASSWORD_BANKED` are currently empty macros (`game-logic.h:6-17`), leaving a named seam for future bank assignment without imposing SDCC attributes on the host compiler.
+- Test-only helpers (`bw_test_collect_pickup`, `bw_test_spawn_enemy`, etc.) live in `game-logic-test.h`; the production header stays test-free.
 - `main.c` calls `bw_update`, `bw_collect_sprites`, `bw_build_bg*`, `bw_format_hud`, `bw_consume_sfx`, etc. — a narrow surface — and is the only file that touches VRAM, OAM, scanline interrupts, or `LCDC`/`BGP`.
 
 ## Consequences
@@ -29,8 +29,8 @@ Positive:
 Negative / costs:
 
 - `game-logic.c` cannot use any GBDK convenience (no `set_sprite_data`, no `joypad()`, no `BANKREF`). It must define its own input struct (`BWInput`) and sprite-emit struct (`BWSpriteEntry`).
-- The header carries `#ifndef __SDCC` islands of test-only API, which is mildly ugly.
-- A `BW_BANKED` macro hides bank assignment from anyone reading the header without context.
+- The dedicated test header is an explicit host-only seam that must not enter the ROM build.
+- A currently-empty `BW_BANKED` macro reserves the option to assign banks later without changing callers.
 
 ## Alternatives considered
 

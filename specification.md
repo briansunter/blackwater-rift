@@ -12,6 +12,10 @@ Design goal: A simple but complete black-and-white shooter that feels tactical r
 
 ⸻
 
+## Implementation status
+
+This is the original design document, not the acceptance contract for the shipped ROM. The implementation pivoted from the Anchor Pod to a bomb mechanic: default A fires/charges, default B detonates a bomb, and Options can swap the roles. Anchor Pod sections and checklists below are retained as historical design material and are superseded by [ADR 0010](docs/adr/0010-bomb-mechanic-replaces-anchor-pod.md), `CONTEXT.md`, `README.md`, and the automated tests.
+
 1. High Concept
 
 Blackwater Rift is a monochrome top-down shooter for the Game Boy Pocket. The player pilots a small experimental skimmer craft through flooded ruins, machine swamps, dead cities, and alien growth zones. The game combines traditional vertical shooting with a special detachable weapon drone called the Anchor Pod.
@@ -156,11 +160,11 @@ Ace	2	1	Faster	None
 
 Input	Action
 D-pad	Move craft
-B tap	Fire primary weapon
-B hold	Charge shot
-B release	Fire charged shot
-A	Launch or recall Anchor Pod
-Select	Switch pod mount position when attached
+A tap	Fire primary weapon
+A hold	Charge shot
+A release	Fire charged shot
+B	Detonate a screen-clearing bomb
+Select	Confirm / context-dependent in menus
 Start	Pause
 Start + Select on pause	Quit to title
 
@@ -1315,15 +1319,17 @@ OPTIONS
 
 32.3 Button Layouts
 
-Default:
-
-* B = Fire/Charge
-* A = Pod
-
-Alternate:
+Current shipped default:
 
 * A = Fire/Charge
-* B = Pod
+* B = Bomb
+
+Current alternate:
+
+* B = Fire/Charge
+* A = Bomb
+
+The original Anchor Pod labels in this section are superseded by ADR 0010.
 
 ⸻
 

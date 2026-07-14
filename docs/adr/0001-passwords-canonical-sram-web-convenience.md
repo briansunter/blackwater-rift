@@ -10,7 +10,7 @@ But the design spec (`specification.md` §28) explicitly says:
 
 > The game should use a simple password system instead of battery save.
 
-…and `password.c` implements a 7-character alphanumeric password (`WISP-2D7-K9M`) covering `{stage, difficulty, lives, weapon, weapon power, speed, Rift Medals}`.
+…and `password.c` implements a 12-character password in the `WISP-XXX-XXX` format (`WISP-2D7-K9M`) covering `{stage, difficulty, lives, weapon, weapon power, speed, Rift Medals}`.
 
 Two coherent ways to read this configuration: SRAM is an authoritative parallel save, or SRAM is a web-only convenience layered on top of a password-canonical design. They lead to different futures.
 
@@ -24,6 +24,7 @@ Concretely:
 - Anything written into SRAM must be **reproducible from a password** — i.e. SRAM may cache the current run's "soft" state (in-stage scroll position, partial weapon power, current lives within a stage), but the moment the player completes a stage the canonical record of that progression is the password.
 - On real hardware, on first visit, and after `localStorage` is cleared, **passwords alone must be sufficient** to resume any progression that matters.
 - New persistent state (unlocks, completion flags, leaderboard records, replay data) requires either expanding the password schema or being explicitly out-of-scope for save semantics — it must not silently land in SRAM only.
+- The current compact schema does not encode the Boss Trial or Sound Test unlock flags; those remain session-local until a future schema decision adds them.
 
 ## Consequences
 
@@ -31,7 +32,7 @@ Positive:
 
 - Honours the spec's "feels like a lost Game Boy cartridge" tone.
 - Real-hardware play remains viable forever.
-- The existing web autosave keeps working — no UI regressions.
+- The SRAM adapter remains available for emulator RAM writes, while the current ROM keeps passwords as its only working progression save path.
 - Keeps the password schema as the single forcing function for "what counts as progression."
 
 Negative / costs:

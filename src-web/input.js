@@ -28,6 +28,36 @@ function safelyReleasePointer(element, event) {
 
 export function bindVirtualButtons({ root = document, input, bindings = CONTROL_BINDINGS, onInputStart = () => {} }) {
   const unbind = [];
+  const activeSources = new Map();
+
+  const pointerKey = (event) => event.pointerId ?? "mouse";
+
+  const setSourceState = (button, control, source, pressed) => {
+    let sources = activeSources.get(control);
+    if (!sources) {
+      sources = new Map();
+      activeSources.set(control, sources);
+    }
+    if (pressed) sources.set(source, button);
+    else sources.delete(source);
+    setInputState(input, bindings, control, sources.size > 0);
+    let buttonActive = false;
+    sources.forEach((sourceButton) => {
+      if (sourceButton === button) buttonActive = true;
+    });
+    if (buttonActive) button.classList.add("active");
+    else button.classList.remove("active");
+    if (sources.size === 0) activeSources.delete(control);
+  };
+
+  const clearActiveSources = () => {
+    activeSources.forEach((sources, control) => {
+      sources.forEach((button) => button.classList.remove("active"));
+      sources.clear();
+      setInputState(input, bindings, control, false);
+    });
+    activeSources.clear();
+  };
 
   root.querySelectorAll("[data-key]").forEach((button) => {
     if (typeof button.closest === "function" && button.closest("[data-dpad]")) return;
@@ -38,32 +68,42 @@ export function bindVirtualButtons({ root = document, input, bindings = CONTROL_
     const press = (event) => {
       event.preventDefault();
       safelyCapturePointer(button, event);
-      setInputState(input, bindings, control, true);
+      setSourceState(button, control, pointerKey(event), true);
       onInputStart();
-      button.classList.add("active");
     };
     const release = (event) => {
       event.preventDefault();
       safelyReleasePointer(button, event);
-      setInputState(input, bindings, control, false);
-      button.classList.remove("active");
+      setSourceState(button, control, pointerKey(event), false);
     };
 
     button.addEventListener("pointerdown", press);
     button.addEventListener("pointerup", release);
     button.addEventListener("pointercancel", release);
     button.addEventListener("pointerleave", release);
+    button.addEventListener("lostpointercapture", release);
 
     unbind.push(() => {
       button.removeEventListener("pointerdown", press);
       button.removeEventListener("pointerup", release);
       button.removeEventListener("pointercancel", release);
       button.removeEventListener("pointerleave", release);
+      button.removeEventListener("lostpointercapture", release);
     });
   });
 
+  if (typeof root.addEventListener === "function") {
+    root.addEventListener("blur", clearActiveSources);
+    root.addEventListener("visibilitychange", clearActiveSources);
+  }
+
   return () => {
+    clearActiveSources();
     unbind.forEach((release) => release());
+    if (typeof root.removeEventListener === "function") {
+      root.removeEventListener("blur", clearActiveSources);
+      root.removeEventListener("visibilitychange", clearActiveSources);
+    }
   };
 }
 
@@ -152,14 +192,22 @@ export function bindKeyboardControls({
   keyboardBindings = KEYBOARD_BINDINGS,
   onInputStart = () => {}
 }) {
-  const activeCodes = new Set();
+  const activeCodes = new Map();
+  const activeControls = new Map();
 
   const press = (event) => {
     const keyId = event.code || event.key;
     const control = keyboardBindings[keyId];
     if (!control) return;
     event.preventDefault();
-    activeCodes.add(keyId);
+    if (activeCodes.has(keyId)) return;
+    activeCodes.set(keyId, control);
+    let codes = activeControls.get(control);
+    if (!codes) {
+      codes = new Set();
+      activeControls.set(control, codes);
+    }
+    codes.add(keyId);
     setInputState(input, bindings, control, true);
     onInputStart();
   };
@@ -169,21 +217,32 @@ export function bindKeyboardControls({
     const control = keyboardBindings[keyId];
     if (!control) return;
     event.preventDefault();
-    activeCodes.delete(keyId);
-    setInputState(input, bindings, control, false);
+    if (!activeCodes.delete(keyId)) return;
+    const codes = activeControls.get(control);
+    codes?.delete(keyId);
+    if (!codes || codes.size === 0) {
+      activeControls.delete(control);
+      setInputState(input, bindings, control, false);
+    }
+  };
+
+  const clear = () => {
+    activeCodes.clear();
+    activeControls.forEach((_codes, control) => setInputState(input, bindings, control, false));
+    activeControls.clear();
   };
 
   root.addEventListener("keydown", press);
   root.addEventListener("keyup", release);
+  root.addEventListener("blur", clear);
+  root.addEventListener("visibilitychange", clear);
 
   return () => {
-    activeCodes.forEach((code) => {
-      const control = keyboardBindings[code];
-      setInputState(input, bindings, control, false);
-    });
-    activeCodes.clear();
+    clear();
     root.removeEventListener("keydown", press);
     root.removeEventListener("keyup", release);
+    root.removeEventListener("blur", clear);
+    root.removeEventListener("visibilitychange", clear);
   };
 }
 

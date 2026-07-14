@@ -1,10 +1,11 @@
-GBDK_HOME ?= ../pogo2/.tools/gbdk
+GBDK_HOME ?= $(if $(wildcard .tools/gbdk/bin/lcc),.tools/gbdk,../pogo2/.tools/gbdk)
 LCC := $(GBDK_HOME)/bin/lcc
 
 PROJECT := blackwater-rift
 ROM := dist/$(PROJECT).gb
 WEB_ROM := public/roms/$(PROJECT).gb
 SRC := src-rom/main.c src-rom/game-logic.c src-rom/enemies.c src-rom/bosses.c src-rom/password.c src-rom/assets.c
+HEADERS := src-rom/assets.h src-rom/game-logic.h src-rom/game-logic-internal.h
 
 LCCFLAGS := -Wf--max-allocs-per-node200000 -Wm-ynBLACKWATER -Wm-yt0x03 -Wm-yo4 -Wm-ya1
 
@@ -18,7 +19,7 @@ all: $(WEB_ROM)
 check-gbdk:
 	@test -x "$(LCC)" || (echo "GBDK lcc not found at $(LCC). Run npm run setup:gbdk first." && exit 1)
 
-$(ROM): $(SRC) src-rom/game-logic.h Makefile | check-gbdk
+$(ROM): $(SRC) $(HEADERS) Makefile | check-gbdk
 	@mkdir -p dist
 	$(LCC) $(LCCFLAGS) -o $(ROM) $(SRC)
 

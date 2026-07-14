@@ -24,14 +24,14 @@ Mechanism (`main.c:89-105`, `main.c:189-191`):
 
 Positive:
 
-- Zero sprite cost. The full 40-OAM budget stays available for player, pod, bullets, enemies, pickups, and bosses.
+- Zero sprite cost. The full 40-OAM budget stays available for player, bullets, enemies, pickups, and bosses.
 - HUD updates are tile writes (`set_win_tiles`), not per-frame OAM rebuilds.
 - Scrolling logic stays naive: bump `SCY_REG`, no per-line bookkeeping.
 
 Negative / costs:
 
 - Two interrupt handlers (`add_VBL`, `add_LCD`) must stay tight — anything slow on the LCD STAT path delays `HIDE_WIN` past line 16 and the HUD bleeds into the play area.
-- Window and BG share VRAM tile data, so HUD font tiles and play-area tiles compete for the same 256-tile space (see the `FONT_BASE 32` / `BG_TILE_COUNT 14` / `LOGO_BASE 165` partition in `main.c:8-15`).
+- Window and BG share VRAM tile data, so HUD font tiles and play-area tiles compete for the same 256-tile space (see the `FONT_BASE 32` / `BG_TILE_COUNT 14` / `LOGO_BASE 180` partition in `main.c:8-15`).
 - Anyone debugging "why is my HUD missing on certain scenes" needs to know that `WY_REG = 144` in `reset_bkg_scroll` parks the window off-screen during transitions, and that `SHOW_WIN` is re-armed every VBL.
 
 ## Alternatives considered

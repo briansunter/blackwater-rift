@@ -9,16 +9,27 @@ const canvas = document.querySelector("#screen");
 const status = document.querySelector("#status");
 const soundButton = document.querySelector("#sound");
 const reloadButton = document.querySelector("#reload");
+const storage = (() => {
+  try {
+    return window.localStorage;
+  } catch {
+    return {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {}
+    };
+  }
+})();
 
 const runner = createPocketPogoRunner({
   GameboyCtor: Gameboy,
   romUrl: ROM_URL,
-  saveStore: createSaveStore({ storage: localStorage, key: SAVE_KEY }),
+  saveStore: createSaveStore({ storage, key: SAVE_KEY }),
   screen: createCanvasScreen(canvas),
   controlsRoot: document,
   status,
   soundToggle: soundButton,
-  audioPreference: createAudioPreference({ storage: localStorage, key: AUDIO_MUTED_KEY }),
+  audioPreference: createAudioPreference({ storage, key: AUDIO_MUTED_KEY }),
   bindControls: bindInputControls
 });
 

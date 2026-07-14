@@ -227,6 +227,19 @@ static void test_stage_motion_direction(void) {
     puts("PASS stage motion direction");
 }
 
+static void test_player_terrain_collision_uses_hitbox(void) {
+    uint8_t i;
+
+    bw_init();
+    bw_game.scene = bw_start_stage(2u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.invuln_timer = 255u;
+    bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 32, 122);
+    for (i = 0u; i < 24u; i++) press_left();
+    assert(bw_player_x_px() >= 28u);
+    puts("PASS player terrain hitbox collision");
+}
+
 static void test_stage_timer_advances_every_other_frame(void) {
     uint16_t timer0;
 
@@ -460,7 +473,28 @@ static void test_pickup_scoring_and_power_caps(void) {
     assert(bw_game.weapon_power == 3u);
     assert(bw_game.score == 2000u);
     assert(bw_game.last_sfx == BW_SFX_PICKUP);
+
+    bw_game.stage = 0u;
+    bw_game.medals = 0u;
+    bw_test_collect_pickup(BW_PICKUP_RIFT_MEDAL);
+    assert(bw_game.score == 7000u);
+    bw_test_collect_pickup(BW_PICKUP_RIFT_MEDAL);
+    assert(bw_game.score == 7000u);
     puts("PASS pickup scoring power caps");
+}
+
+static void test_chain_multiplier_thresholds(void) {
+    static const uint32_t expected_scores[10] = {
+        100u, 200u, 400u, 600u, 800u, 1100u, 1400u, 1700u, 2000u, 2400u
+    };
+    uint8_t i;
+
+    bw_init();
+    for (i = 0u; i < 10u; i++) {
+        bw_test_award_score(100u);
+        assert(bw_game.score == expected_scores[i]);
+    }
+    puts("PASS chain multiplier thresholds");
 }
 
 static void test_side_enemy_entry_cue(void) {
@@ -559,14 +593,26 @@ static void test_start_modes_and_terrain(void) {
         assert(stage == 0u || hazard > 0u || special > 0u);
     }
 
+    bw_game.score = 1234u;
+    bw_game.medals = 0x3fu;
     bw_game.scene = bw_start_practice(2u);
     assert(bw_game.run_mode == BW_MODE_PRACTICE);
     assert(bw_game.stage == 2u);
+    assert(bw_game.score == 0u);
+    assert(bw_game.medals == 0u);
 
+    bw_game.score = 5678u;
+    bw_game.medals = 0x15u;
+    bw_game.shield = 1u;
+    bw_game.bombs = 7u;
     bw_game.scene = bw_start_boss_trial(BW_DIFFICULTY_ACE);
     assert(bw_game.run_mode == BW_MODE_BOSS_TRIAL);
     assert(bw_game.difficulty == BW_DIFFICULTY_ACE);
     assert(bw_game.lives == 2u);
+    assert(bw_game.score == 0u);
+    assert(bw_game.medals == 0u);
+    assert(bw_game.shield == 0u);
+    assert(bw_game.bombs == 3u);
     puts("PASS modes and terrain");
 }
 
@@ -1161,6 +1207,20 @@ static void test_enemy_variants(void) {
     puts("PASS enemy variants");
 }
 
+static void test_chain_mine_death_burst(void) {
+    bw_init();
+    bw_game.scene = bw_start_stage(1u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.boss_spawned = 1u;
+    bw_game.invuln_timer = 255u;
+    bw_test_spawn_enemy(BW_ENEMY_CHAIN_MINE, 80, 80);
+    bw_test_spawn_player_shot(80, 80, 1u);
+    world_tick();
+    assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_CHAIN_MINE) == 0u);
+    assert(bw_count_objects_of(BW_OBJ_ENEMY_SHOT, 1u) == 2u);
+    puts("PASS chain mine death burst");
+}
+
 static void test_signal_wasp_fires_diagonal_shot(void) {
     uint8_t x0;
     uint8_t y0;
@@ -1234,6 +1294,12 @@ static void test_music_track_routing(void) {
 
     bw_init();
     assert(bw_current_music_track() == 1u);
+    bw_game.scene = BW_SCENE_SPLASH;
+    assert(bw_current_music_track() == 0u);
+    bw_game.scene = BW_SCENE_OPTIONS;
+    assert(bw_current_music_track() == 0u);
+    bw_game.scene = BW_SCENE_PASSWORD;
+    assert(bw_current_music_track() == 0u);
 
     for (stage = 0u; stage < BW_STAGE_COUNT; stage++) {
         bw_game.scene = bw_start_stage(stage);
@@ -1286,6 +1352,9 @@ static void test_password_roundtrip(void) {
     }
 
     bw_init();
+    bw_game.shield = 1u;
+    bw_game.bombs = 9u;
+    bw_game.score = 12345u;
     assert(bw_load_password(password) == 1u);
     assert(bw_game.highest_stage == 4u);
     assert(bw_game.difficulty == BW_DIFFICULTY_CADET);
@@ -1294,10 +1363,55 @@ static void test_password_roundtrip(void) {
     assert(bw_game.weapon_power == 3u);
     assert(bw_game.speed_level == 2u);
     assert(bw_game.medals == 0x2du);
+    assert(bw_game.shield == 0u);
+    assert(bw_game.bombs == 3u);
+    assert(bw_game.score == 0u);
 
     password[11] = (password[11] == '0') ? '1' : '0';
     assert(bw_load_password(password) == 0u);
     puts("PASS password");
+}
+
+static void test_password_and_hud_clamp_lives(void) {
+    char password[BW_PASSWORD_LEN + 1u];
+    char hud[20];
+
+    bw_init();
+    bw_game.scene = bw_start_main(BW_DIFFICULTY_PILOT);
+    bw_game.highest_stage = 2u;
+    bw_game.lives = 15u;
+    bw_make_password(password);
+    bw_init();
+    assert(bw_load_password(password) == 1u);
+    assert(bw_game.lives == BW_MAX_LIVES);
+
+    bw_game.lives = 15u;
+    bw_format_hud(hud);
+    assert(hud[0] == 'L' && hud[1] == '9');
+    puts("PASS password and HUD life clamp");
+}
+
+static void test_boss_spawn_retries_after_pool_exhaustion(void) {
+    uint8_t i;
+
+    bw_init();
+    bw_game.scene = bw_start_stage(0u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.invuln_timer = 255u;
+    bw_game.stage_timer = 1219u;
+    bw_game.next_wave = 2000u;
+    for (i = 0u; i < 63u; i++) bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 80, 0);
+    assert(bw_live_objects() == 64u);
+
+    world_tick();
+    assert(!bw_game.boss_spawned);
+    assert(BW_HANDLE_IS_NULL(bw_game.boss));
+
+    bw_test_set_object_position(BW_OBJ_ENEMY, BW_ENEMY_SKIM_DART, 80, 255);
+    world_tick();
+    assert(bw_game.boss_spawned);
+    assert(bw_count_objects(BW_OBJ_BOSS_PART) == 1u);
+    puts("PASS boss spawn retries after pool exhaustion");
 }
 
 static void test_password_entry_flow(void) {
@@ -1434,6 +1548,20 @@ static void test_practice_stage_select(void) {
     assert(bw_game.speed_level == 1u);
     assert(bw_game.shield == 0u);
     puts("PASS practice stage select");
+}
+
+static void test_practice_clear_does_not_advance_campaign(void) {
+    bw_init();
+    bw_game.run_mode = BW_MODE_PRACTICE;
+    bw_game.highest_stage = 1u;
+    bw_game.stage = 3u;
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.boss_defeated = 1u;
+    bw_game.clear_timer = 1u;
+    world_tick();
+    assert(bw_game.scene == BW_SCENE_TITLE);
+    assert(bw_game.highest_stage == 1u);
+    puts("PASS practice clear isolation");
 }
 
 static void test_checkpoints_and_continues(void) {
@@ -1944,6 +2072,9 @@ static void test_laser_warnings_and_boss_mechanics(void) {
     world_tick();
     assert(bw_game.boss_guard == 4u);
     assert(bw_count_objects(BW_OBJ_ENEMY) >= (uint8_t)(enemy_count + 4u));
+    bw_test_spawn_enemy(BW_ENEMY_GATE_WALKER, 80, 156);
+    world_tick();
+    assert(bw_game.boss_guard == 4u);
     bw_test_set_object_position(BW_OBJ_BOSS_PART, BW_BOSS_CINDER_TREAD, 80, 80);
     hp_before = bw_game.boss_hp;
     bw_test_spawn_player_shot(80, 80, 10u);
@@ -1984,6 +2115,7 @@ int main(void) {
     test_static_content();
     test_start_modes_and_terrain();
     test_stage_motion_direction();
+    test_player_terrain_collision_uses_hitbox();
     test_stage_timer_advances_every_other_frame();
     test_player_input_responds_on_gated_off_frame();
     test_player_shots_open_terrain();
@@ -1993,6 +2125,7 @@ int main(void) {
     test_important_pickups_blink_before_despawn();
     test_rare_one_up_pickup_spawns();
     test_pickup_scoring_and_power_caps();
+    test_chain_multiplier_thresholds();
     test_side_enemy_entry_cue();
     test_difficulty_bullet_speeds();
     test_enemy_roster_and_bosses();
@@ -2010,15 +2143,19 @@ int main(void) {
     test_mine_wake_level_two_drifts_upward();
     test_shellback_front_armor();
     test_enemy_variants();
+    test_chain_mine_death_burst();
     test_signal_wasp_fires_diagonal_shot();
     test_split_gull_fires_one_bullet();
     test_reef_turret_aims_at_player();
     test_bomb_clears_screen_and_damages_enemies();
     test_music_track_routing();
     test_password_roundtrip();
+    test_password_and_hud_clamp_lives();
+    test_boss_spawn_retries_after_pool_exhaustion();
     test_password_entry_flow();
     test_password_cadence_after_stage_clear();
     test_practice_stage_select();
+    test_practice_clear_does_not_advance_campaign();
     test_checkpoints_and_continues();
     test_mid_stage_minibosses();
     test_boss_trial_chains_bosses();
