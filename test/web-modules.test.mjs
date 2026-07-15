@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { test } from "node:test";
 
 import { CONTROL_BINDINGS, KEYBOARD_BINDINGS, ROM_URL } from "../src-web/constants.js";
-import { createAudioPreference, detectVerticalTearFrame } from "../src-web/emulator-runner.js";
+import { createAudioPreference, createCanvasScreen, detectVerticalTearFrame } from "../src-web/emulator-runner.js";
 import { bindDirectionalPads, bindKeyboardControls, bindVirtualButtons } from "../src-web/input.js";
 import { base64ToBuffer, bufferToBase64, createSaveStore } from "../src-web/save-store.js";
 
@@ -209,4 +209,57 @@ test("canvas renderer detects single-frame vertical tears", () => {
   const previous = patternedFrame(160, 144, 0);
   assert.equal(detectVerticalTearFrame(patternedFrame(160, 144, 1), previous, 160, 144), false);
   assert.equal(detectVerticalTearFrame(patternedFrame(160, 144, 8), previous, 160, 144), true);
+});
+
+test("canvas renderer keeps tear history independent of emulator frame buffers", () => {
+  let putCount = 0;
+  const context = {
+    imageSmoothingEnabled: true,
+    createImageData(width, height) {
+      return { data: new Uint8ClampedArray(width * height * 4) };
+    },
+    putImageData() {
+      putCount++;
+    }
+  };
+  const screen = createCanvasScreen({
+    width: 160,
+    height: 144,
+    getContext() {
+      return context;
+    }
+  });
+  const first = patternedFrame(160, 144, 0);
+  screen.render({ data: first });
+  first.fill(0);
+  screen.render({ data: patternedFrame(160, 144, 8) });
+  assert.equal(putCount, 1);
+});
+
+test("canvas renderer blends consecutive frames without changing cadence", () => {
+  const rendered = [];
+  const context = {
+    imageSmoothingEnabled: true,
+    createImageData(width, height) {
+      return { data: new Uint8ClampedArray(width * height * 4) };
+    },
+    putImageData(imageData) {
+      rendered.push(new Uint8ClampedArray(imageData.data));
+    }
+  };
+  const screen = createCanvasScreen({
+    width: 1,
+    height: 1,
+    getContext() {
+      return context;
+    }
+  });
+  const light = new Uint8ClampedArray([255, 255, 255, 255]);
+  const dark = new Uint8ClampedArray([0, 0, 0, 255]);
+
+  screen.render({ data: light });
+  screen.render({ data: dark });
+
+  assert.deepEqual(Array.from(rendered[0]), [248, 248, 240, 255]);
+  assert.deepEqual(Array.from(rendered[1]), [136, 136, 131, 255]);
 });

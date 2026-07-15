@@ -36,7 +36,6 @@ typedef struct BWRender {
     uint8_t flags;
 } BWRender;
 
-
 BWGame bw_game;
 
 #define BW_POOL_CAP 64u
@@ -157,6 +156,16 @@ static int32_t clamp_fix_i32(int32_t value, uint8_t lo, uint8_t hi) {
 
 static int16_t fix_to_render_px(int32_t value) {
     return (int16_t)((value + (BW_FIX(1) / 2)) >> BW_FP_SHIFT);
+}
+
+/* World objects advance on the original 30 Hz logical tick. On the render
+ * frame between logical ticks, show the midpoint without changing gameplay
+ * speed, timers, collisions, or spawn timing. */
+static int16_t half_velocity_for_render(int16_t velocity) {
+    int32_t magnitude = velocity;
+    if (magnitude < 0) magnitude = -magnitude;
+    magnitude = (magnitude + 1) / 2;
+    return (int16_t)(velocity < 0 ? -magnitude : magnitude);
 }
 
 static int16_t approach_i16(int16_t current, int16_t target, int16_t step) {
@@ -576,6 +585,7 @@ static void clear_enemy_bullets(void) {
             bw_pool_despawn(BW_MAKE_HANDLE(i, bw_pool_gen[i]));
         }
     }
+
 }
 
 static void respawn_player(void) {
@@ -820,14 +830,16 @@ BWHandle spawn_enemy(uint8_t type, int16_t x, int16_t y, int8_t pattern) {
         BWObject *o = obj_of(e);
         BWVelocity *v = vel_of(e);
         o->state = (uint8_t)pattern;
+        /* One pixel per logical tick is the forced-scroll baseline. Enemies
+         * below it appear to decelerate as later, denser waves arrive. */
         if (type == BW_ENEMY_SKIM_DART) v->y = (int16_t)(BW_FIX(2) + (bw_game.stage > 2u ? BW_FIX(1) / 2 : 0));
         else if (type == BW_ENEMY_SPLIT_GULL) { v->x = (pattern < 0) ? (int16_t)-BW_FIX(1) : BW_FIX(1); v->y = BW_FIX(1); }
-        else if (type == BW_ENEMY_MUD_CRAWLER) { v->x = (pattern < 0) ? (int16_t)-BW_FIX(1) : BW_FIX(1); v->y = BW_FIX(1) / 2; }
-        else if (type == BW_ENEMY_REEF_TURRET || type == BW_ENEMY_CORE_EYE) { v->y = BW_FIX(1) / 4; o->cooldown = 50u; }
+        else if (type == BW_ENEMY_MUD_CRAWLER) { v->x = (pattern < 0) ? (int16_t)-BW_FIX(1) : BW_FIX(1); v->y = BW_FIX(1); }
+        else if (type == BW_ENEMY_REEF_TURRET || type == BW_ENEMY_CORE_EYE) { v->y = BW_FIX(1); o->cooldown = 50u; }
         else if (type == BW_ENEMY_IRON_LEECH) { v->y = BW_FIX(1); }
         else if (type == BW_ENEMY_SIGNAL_WASP) { v->x = (pattern < 0) ? BW_FIX(2) : (int16_t)-BW_FIX(2); v->y = BW_FIX(1); }
-        else if (type == BW_ENEMY_GATE_WALKER) { v->y = BW_FIX(1) / 2; o->cooldown = 40u; }
-        else if (type == BW_ENEMY_CHAIN_MINE) { v->y = BW_FIX(1) / 3; o->flags = BW_FLAG_MINE; }
+        else if (type == BW_ENEMY_GATE_WALKER) { v->y = BW_FIX(1); o->cooldown = 40u; }
+        else if (type == BW_ENEMY_CHAIN_MINE) { v->y = BW_FIX(1); o->flags = BW_FLAG_MINE; }
     }
     return e;
 }
@@ -850,7 +862,7 @@ static uint8_t spawn_midboss(void) {
         o->hp = (int16_t)(10u + bw_game.stage * 2u);
         o->cooldown = 24u;
         if (v != 0) {
-            v->y = BW_FIX(1) / 3;
+            v->y = BW_FIX(1);
             if (bw_game.stage == 0u) v->x = BW_FIX(1);
         }
     }
@@ -1086,6 +1098,7 @@ static void update_objects(void) {
             BWPosition *p = &bw_pool[i].pos;
             BWVelocity *v = &bw_pool[i].vel;
             BWHandle entity = BW_MAKE_HANDLE(i, bw_pool_gen[i]);
+            int16_t x;
             int16_t y;
             if (o->type == BW_OBJ_PLAYER) continue;
             if (o->type == BW_OBJ_ENEMY) {
@@ -1122,9 +1135,12 @@ static void update_objects(void) {
                         p->y += v->y;
                     }
                 }
+                x = (int16_t)(p->x >> BW_FP_SHIFT);
                 y = (int16_t)(p->y >> BW_FP_SHIFT);
                 if (o->type == BW_OBJ_PLAYER_SHOT && o->timer) o->timer--;
-                if (y < -16 || y > 160 || (o->type == BW_OBJ_PLAYER_SHOT && o->timer == 0u)) {
+                if (y < -16 || y > 160 ||
+                    (o->type == BW_OBJ_ENEMY_SHOT && (x < -16 || x > 176)) ||
+                    (o->type == BW_OBJ_PLAYER_SHOT && o->timer == 0u)) {
                     bw_pool_despawn(entity);
                 }
             } else if (o->type == BW_OBJ_EXPLOSION) {
@@ -1141,6 +1157,23 @@ static void update_objects(void) {
 static uint8_t hostile_idx[BW_POOL_CAP];
 static uint8_t shot_idx[BW_POOL_CAP];
 static uint8_t target_idx[BW_POOL_CAP];
+static int16_t collision_x[BW_POOL_CAP];
+static int16_t collision_y[BW_POOL_CAP];
+static uint8_t collision_w[BW_POOL_CAP];
+static uint8_t collision_h[BW_POOL_CAP];
+
+static void sort_collision_targets(uint8_t count) {
+    uint8_t i;
+    for (i = 1u; i < count; i++) {
+        uint8_t sorted = target_idx[i];
+        uint8_t j = i;
+        while (j > 0u && collision_x[target_idx[j - 1u]] > collision_x[sorted]) {
+            target_idx[j] = target_idx[j - 1u];
+            j--;
+        }
+        target_idx[j] = sorted;
+    }
+}
 
 static void resolve_collisions(void) {
     int16_t px;
@@ -1156,8 +1189,16 @@ static void resolve_collisions(void) {
 
     for (i = 0u; i < BW_POOL_CAP; i++) {
         BWObject *o;
+        BWPosition *p;
+        BWCollider *c;
         if (!bw_pool_alive[i]) continue;
         o = &bw_pool[i].obj;
+        p = &bw_pool[i].pos;
+        c = &bw_pool[i].col;
+        collision_x[i] = (int16_t)(p->x >> BW_FP_SHIFT) + c->ox;
+        collision_y[i] = (int16_t)(p->y >> BW_FP_SHIFT) + c->oy;
+        collision_w[i] = c->w;
+        collision_h[i] = c->h;
         switch (o->type) {
             case BW_OBJ_PLAYER_SHOT:
                 shot_idx[shot_count++] = i;
@@ -1179,6 +1220,10 @@ static void resolve_collisions(void) {
         }
     }
 
+    /* Player shots are narrow, so ordering targets from left to right lets the
+     * collision loop skip nearly every impossible pair in crowded scenes. */
+    sort_collision_targets(target_count);
+
     if (entity_rect(bw_game.player, &px, &py, &pw, &ph) && !bw_game.player_dead) {
         for (k = 0u; k < hostile_count; k++) {
             i = hostile_idx[k];
@@ -1186,12 +1231,9 @@ static void resolve_collisions(void) {
             {
                 BWObject *o = &bw_pool[i].obj;
                 BWHandle eh = BW_MAKE_HANDLE(i, bw_pool_gen[i]);
-                int16_t ex;
-                int16_t ey;
-                uint8_t ew;
-                uint8_t eheight;
-                if (!entity_rect(eh, &ex, &ey, &ew, &eheight)) continue;
-                if (!rect_hit(px, py, pw, ph, ex, ey, ew, eheight)) continue;
+                if (!rect_hit(px, py, pw, ph,
+                              collision_x[i], collision_y[i],
+                              collision_w[i], collision_h[i])) continue;
                 if (o->type == BW_OBJ_PICKUP) {
                     collect_pickup(o->subtype);
                     bw_pool_despawn(eh);
@@ -1209,11 +1251,10 @@ static void resolve_collisions(void) {
         {
             BWObject *shot = &bw_pool[i].obj;
             BWHandle sh_h = BW_MAKE_HANDLE(i, bw_pool_gen[i]);
-            int16_t sx;
-            int16_t sy;
-            uint8_t sw;
-            uint8_t sh;
-            if (!entity_rect(sh_h, &sx, &sy, &sw, &sh)) continue;
+            int16_t sx = collision_x[i];
+            int16_t sy = collision_y[i];
+            uint8_t sw = collision_w[i];
+            uint8_t sh = collision_h[i];
             if (shot_open_terrain(sx, sy, sw, sh)) {
                 if (!(shot->flags & BW_FLAG_PIERCING)) bw_pool_despawn(sh_h);
                 continue;
@@ -1224,11 +1265,12 @@ static void resolve_collisions(void) {
                 {
                     BWObject *target = &bw_pool[ti].obj;
                     BWHandle th = BW_MAKE_HANDLE(ti, bw_pool_gen[ti]);
-                    int16_t tx;
-                    int16_t ty;
-                    uint8_t tw;
-                    uint8_t theight;
-                    if (!entity_rect(th, &tx, &ty, &tw, &theight)) continue;
+                    int16_t tx = collision_x[ti];
+                    int16_t ty = collision_y[ti];
+                    uint8_t tw = collision_w[ti];
+                    uint8_t theight = collision_h[ti];
+                    if (tx >= (int16_t)(sx + sw)) break;
+                    if ((int16_t)(tx + tw) <= sx) continue;
                     if (!rect_hit(sx, sy, sw, sh, tx, ty, tw, theight)) continue;
                     if (target->type == BW_OBJ_ENEMY &&
                         target->subtype == BW_ENEMY_SHELLBACK &&
@@ -1338,8 +1380,9 @@ static uint8_t update_play(uint8_t mask) {
         if (bw_game.chain_timer == 0u) bw_game.chain_count = 0u;
     }
     update_player(mask);
-    /* World tick runs at half rate so scroll, enemies, and waves feel paced
-     * while player input stays responsive at full frame rate. */
+    /* Keep logical world timing unchanged so movement speed, timers, and wave
+     * timing stay compatible. bw_collect_sprites interpolates moving world
+     * objects on the intervening render frame. */
     if ((bw_game.frame & 1u) == 0u) {
         bw_game.stage_timer++;
         if (!bw_game.boss_spawned && bw_game.stage_timer < (uint16_t)(BW_NORMAL_STAGE_END - BW_BOSS_WARNING_FRAMES)) advance_stage_scroll();
@@ -1720,18 +1763,25 @@ uint8_t bw_collect_sprites(BWSpriteEntry *out, uint8_t max_count) BW_BANKED {
     uint8_t count = 0u;
     uint8_t i;
     if (out == 0 || max_count == 0u) return 0u;
-    for (i = 0u; i < BW_POOL_CAP; i++) {
+    for (i = 0u; i < BW_POOL_CAP && count < max_count; i++) {
         if (!bw_pool_alive[i]) continue;
         {
         BWObject *o = &bw_pool[i].obj;
         BWPosition *p = &bw_pool[i].pos;
+        BWVelocity *v = &bw_pool[i].vel;
         BWRender *r = &bw_pool[i].ren;
+        int32_t render_x = p->x;
+        int32_t render_y = p->y;
         int16_t x;
         int16_t y;
         if (o->type == BW_OBJ_PLAYER && bw_game.player_dead) continue;
         if (o->type == BW_OBJ_PLAYER && bw_game.invuln_timer && (bw_game.invuln_timer & 4u)) continue;
-        x = (int16_t)((p->x >> BW_FP_SHIFT) - 4);
-        y = (int16_t)((p->y >> BW_FP_SHIFT) - 4);
+        if (o->type != BW_OBJ_PLAYER && (bw_game.frame & 1u)) {
+            render_x += half_velocity_for_render(v->x);
+            render_y += half_velocity_for_render(v->y);
+        }
+        x = (int16_t)(fix_to_render_px(render_x) - 4);
+        y = (int16_t)(fix_to_render_px(render_y) - 4);
         if (o->type == BW_OBJ_PLAYER) {
             x = (int16_t)(fix_to_render_px(p->x) - 4);
             y = (int16_t)(fix_to_render_px(p->y) - 4);

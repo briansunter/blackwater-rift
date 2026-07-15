@@ -4,7 +4,7 @@ Status: Accepted (2026-05-08)
 
 ## Context
 
-The HUD occupies the top 16 pixels (`BW_HUD_TILES_H = 2` tiles, `specification.md` §14.1). The play area below it scrolls vertically every frame via `SCY_REG = bw_game.scroll_y` (`main.c:426`). The naive sprite-based HUD would burn ~10–20 of the 40 OAM slots permanently — and the sprite budget (`BW_MAX_RENDER_SPRITES = 40`) is the binding constraint of the entire game (§3.2 active object limits).
+The HUD occupies the top 16 pixels (`BW_HUD_TILES_H = 2` tiles, `specification.md` §14.1). The play area below it uses the original 30 Hz logical scroll cadence via `SCY_REG = bw_game.scroll_y` (one integer-pixel step per two 60 Hz render frames); moving sprites are interpolated on the intervening render frame. The naive sprite-based HUD would burn ~10–20 of the 40 OAM slots permanently — and the sprite budget (`BW_MAX_RENDER_SPRITES = 40`) is the binding constraint of the entire game (§3.2 active object limits).
 
 We need a way for the HUD to stay pinned at the top while the BG scrolls underneath.
 

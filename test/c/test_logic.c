@@ -25,8 +25,8 @@ static void run_frames(uint16_t frames) {
 
 /* The play scene gates world progress (scroll, enemy/pickup updates, wave spawns,
  * stage_timer) on (bw_game.frame & 1u) == 0u so the ship can stay responsive while
- * the world feels paced. Tests that rely on world progress need to tick at least
- * one frame where the gate is open; world_tick guarantees that. */
+ * the world keeps its original pace. Tests that rely on world progress need to
+ * tick at least one frame where the gate is open; world_tick guarantees that. */
 static void world_tick(void) {
     do { tick_empty(); } while (bw_game.frame & 1u);
 }
@@ -208,7 +208,7 @@ static void test_stage_motion_direction(void) {
     scroll3 = bw_game.scroll_y;
     tick_empty();
     scroll4 = bw_game.scroll_y;
-    /* World tick gates on (frame & 1u) == 0u, so scroll holds for one frame and drops 1 the next. */
+    /* Logical scroll keeps its original pace: it holds for one render frame. */
     assert(scroll1 == scroll0);
     assert((uint16_t)(scroll2 + 1u) == scroll1);
     assert(scroll3 == scroll2);
@@ -225,6 +225,66 @@ static void test_stage_motion_direction(void) {
     assert(enemy_after > enemy_before);
 
     puts("PASS stage motion direction");
+}
+
+static void test_world_sprite_interpolation(void) {
+    uint8_t before;
+    uint8_t midpoint;
+    uint8_t after;
+
+    bw_init();
+    bw_game.scene = bw_start_stage(0u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.invuln_timer = 255u;
+    bw_game.boss_spawned = 1u;
+    bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 80, 40);
+
+    before = sprite_y_of_tile(40u);
+    tick_empty();
+    midpoint = sprite_y_of_tile(40u);
+    tick_empty();
+    after = sprite_y_of_tile(40u);
+
+    assert(before != 255u && midpoint != 255u && after != 255u);
+    assert(midpoint == (uint8_t)(before + 1u));
+    assert(after == (uint8_t)(before + 2u));
+    puts("PASS world sprite interpolation");
+}
+
+static void test_enemy_roster_keeps_scroll_pace(void) {
+    uint8_t type;
+    for (type = 0u; type < BW_ENEMY_TYPE_COUNT; type++) {
+        uint8_t before;
+        uint8_t after;
+        bw_init();
+        bw_game.scene = bw_start_stage(0u);
+        bw_game.scene = BW_SCENE_PLAY;
+        bw_game.invuln_timer = 255u;
+        bw_game.boss_spawned = 1u;
+        bw_game.next_wave = 2000u;
+        bw_test_spawn_enemy(type, 80, 20);
+        before = sprite_y_of_tile((uint8_t)(40u + type));
+        run_safe_frames(20u);
+        after = sprite_y_of_tile((uint8_t)(40u + type));
+        assert(before != 255u && after != 255u);
+        assert((uint8_t)(after - before) >= 10u);
+    }
+    puts("PASS enemy roster keeps scroll pace");
+}
+
+static void test_offscreen_horizontal_enemy_shots_despawn(void) {
+    bw_init();
+    bw_game.scene = bw_start_stage(0u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.boss_spawned = 1u;
+    bw_game.next_wave = 2000u;
+    bw_test_spawn_enemy(BW_ENEMY_MUD_CRAWLER, 80, 20);
+
+    run_safe_frames(400u);
+
+    assert(bw_count_objects(BW_OBJ_ENEMY) == 0u);
+    assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) == 0u);
+    puts("PASS offscreen horizontal enemy shots despawn");
 }
 
 static void test_player_terrain_collision_uses_hitbox(void) {
@@ -249,8 +309,7 @@ static void test_stage_timer_advances_every_other_frame(void) {
     bw_game.invuln_timer = 255u;
     timer0 = bw_game.stage_timer;
     run_frames(20u);
-    /* World tick gates on (frame & 1u) == 0u, so stage_timer increments on
-     * exactly half the frames. After 20 frames, exactly 10 increments. */
+    /* The logical stage timer keeps the original half-rate cadence. */
     assert((uint16_t)(bw_game.stage_timer - timer0) == 10u);
 
     puts("PASS stage timer halved");
@@ -529,7 +588,9 @@ static uint8_t enemy_bullet_two_frame_step(uint8_t difficulty) {
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) > 0u);
     y0 = sprite_y_of_tile(18u);
     assert(y0 != 255u);
-    run_safe_frames(2u);
+    /* Sample across two logical ticks so adjacent fixed-point speeds remain
+     * distinguishable after render rounding. */
+    run_safe_frames(4u);
     y1 = sprite_y_of_tile(18u);
     assert(y1 != 255u);
     assert(y1 > y0);
@@ -2115,6 +2176,9 @@ int main(void) {
     test_static_content();
     test_start_modes_and_terrain();
     test_stage_motion_direction();
+    test_world_sprite_interpolation();
+    test_enemy_roster_keeps_scroll_pace();
+    test_offscreen_horizontal_enemy_shots_despawn();
     test_player_terrain_collision_uses_hitbox();
     test_stage_timer_advances_every_other_frame();
     test_player_input_responds_on_gated_off_frame();

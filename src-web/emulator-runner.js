@@ -50,6 +50,20 @@ export function createCanvasScreen(canvas) {
     packRgba(104, 104, 96),
     packRgba(24, 24, 22)
   ]);
+  const blendedPalette32 = new Uint32Array(16);
+  const previousShades = new Uint8Array(targetView.length);
+  let hasPreviousFrame = false;
+  for (let previousShade = 0; previousShade < 4; previousShade++) {
+    const previous = pocketPalette32[previousShade];
+    for (let shade = 0; shade < 4; shade++) {
+      const current = pocketPalette32[shade];
+      blendedPalette32[(previousShade << 2) | shade] = packRgba(
+        ((previous & 0xff) + (current & 0xff)) >> 1,
+        (((previous >>> 8) & 0xff) + ((current >>> 8) & 0xff)) >> 1,
+        (((previous >>> 16) & 0xff) + ((current >>> 16) & 0xff)) >> 1
+      );
+    }
+  }
   context.imageSmoothingEnabled = false;
 
   return {
@@ -69,9 +83,16 @@ export function createCanvasScreen(canvas) {
         const b = (px >>> 16) & 0xff;
         const luma = (r * 77 + g * 150 + b * 29) >>> 8;
         const shade = luma > 218 ? 0 : luma > 146 ? 1 : luma > 72 ? 2 : 3;
-        targetView[i] = pocketPalette32[shade];
+        targetView[i] = hasPreviousFrame
+          ? blendedPalette32[(previousShades[i] << 2) | shade]
+          : pocketPalette32[shade];
+        previousShades[i] = shade;
       }
-      previousFrame = new Uint8ClampedArray(source);
+      if (!previousFrame || previousFrame.length !== source.length) {
+        previousFrame = new Uint8ClampedArray(source.length);
+      }
+      previousFrame.set(source);
+      hasPreviousFrame = true;
       context.putImageData(pocketFrame, 0, 0);
     }
   };

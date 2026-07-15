@@ -186,7 +186,7 @@ The benefit is enormous: ~2,000 lines of state-machine logic — scene transitio
 
 ### The HUD trick (window layer + LYC)
 
-The top 16 pixels of the screen are pinned HUD (`L#` lives, `P#` weapon power, `B#` bombs, `V#` speed, 6-digit score). The 128 pixels below scroll vertically every frame. The naive "HUD as sprites" approach would burn 10–20 OAM slots permanently — and the 40-slot sprite budget is the binding constraint on the whole game.
+The top 16 pixels of the screen are pinned HUD (`L#` lives, `P#` weapon power, `B#` bombs, `V#` speed, 6-digit score). The 128 pixels below use the original 30 Hz logical scroll cadence (one integer-pixel `SCY_REG` step per two 60 Hz render frames), while moving sprites are rendered at the midpoint on the intervening frame. The naive "HUD as sprites" approach would burn 10–20 OAM slots permanently — and the 40-slot sprite budget is the binding constraint on the whole game.
 
 Instead, the HUD lives on the **window layer**, and an **LCD STAT (LYC) interrupt at scanline 16** disables the window for the rest of the frame:
 
