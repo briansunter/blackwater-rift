@@ -39,6 +39,18 @@ Negative / costs:
 - **Sprite HUD.** Each digit/letter is an OAM entry. Simpler, no interrupts, but eats 10–20 sprite slots permanently from a budget that's already tight. Rejected.
 - **BG-only HUD with an LYC-driven SCY split.** HUD lives in BG rows 0–1; LCD STAT at line 16 swaps `SCY_REG` from 0 to `scroll_y`. Equivalent in sprite cost, but requires writing `SCY` from inside the interrupt every frame (more fragile) and complicates the BG tilemap layout (HUD rows overlap with the area BG scrolls into). Rejected as more brittle.
 
+## Future enhancement: smoother emulator presentation
+
+The browser can look smoother than an accurate desktop emulator even though both run the same ROM. Its canvas renderer blends each frame 50/50 with the previous frame, while its emulator loop is presented through a 60 Hz `requestAnimationFrame` clock. This masks the repeated position produced by the 30 Hz logical scroll. mGBA follows the Game Boy's approximately 59.73 Hz timing more closely, so a modern 60 Hz display can expose both the repeated scroll position and periodic frame-pacing judder. An emulator reporting 60 FPS therefore does not imply 60 distinct background positions.
+
+Investigate these options in order:
+
+1. **Emulator-only temporal filtering.** Keep mGBA interframe blending enabled and evaluate its bundled Motion Blur shader around `0.5`, matching the browser's equal current/previous-frame blend. This preserves gameplay speed and ROM behavior, but adds visible ghosting and depends on emulator configuration.
+2. **Ship a recommended mGBA profile or shader.** If the built-in filter is insufficient, create and document a project-owned shader that reproduces the browser palette blend. Keep it optional; the ROM must remain usable in unconfigured emulators and on hardware.
+3. **Revisit ROM scroll cadence only as a design change.** Original Game Boy `SCY` accepts whole pixels, so one pixel every two display frames cannot become 60 distinct positions at the same average speed. Scrolling one pixel every frame would double visual speed; extending stage maps can preserve stage duration and encounter timing, but cannot preserve both the existing visual speed and unique 60 Hz positions. Treat that as a pacing redesign, not a performance fix.
+
+Acceptance should compare a long stage segment in the browser, stock mGBA, filtered mGBA, and—if available—real DMG/Pocket hardware. Judge motion clarity, ghosting, input latency, and stable gameplay speed separately.
+
 ## Enforcement
 
 Don't write HUD content via `set_bkg_tiles` — it's `set_win_tiles` (or `draw_win_text`). Don't increase `BW_HUD_TILES_H` without updating `PLAY_SPLIT_SCANLINE` and verifying the LYC handler still fires before the play area starts. Anyone adding new interrupt work must measure that `HIDE_WIN` still happens within the line-16 HBlank window.
