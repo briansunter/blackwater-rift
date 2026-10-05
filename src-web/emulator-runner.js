@@ -38,12 +38,18 @@ function packRgba(r, g, b) {
   return ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
 }
 
+/* Replaced by Vite at build time so every deploy busts the ROM cache once,
+ * while repeat visits within a deploy keep serving from HTTP cache. */
+const ROM_VERSION = typeof __ROM_VERSION__ === "string" ? __ROM_VERSION__ : null;
+
 export function createCanvasScreen(canvas) {
   const context = canvas.getContext("2d");
   const pocketFrame = context.createImageData(canvas.width, canvas.height);
   const targetView = new Uint32Array(pocketFrame.data.buffer);
   let previousFrame = null;
   let droppedLastFrame = false;
+  let sourceView = null;
+  let sourceViewBuffer = null;
   const pocketPalette32 = new Uint32Array([
     packRgba(248, 248, 240),
     packRgba(184, 184, 176),
@@ -74,7 +80,10 @@ export function createCanvasScreen(canvas) {
         return;
       }
       droppedLastFrame = false;
-      const sourceView = new Uint32Array(source.buffer, source.byteOffset, source.length >>> 2);
+      if (sourceViewBuffer !== source.buffer || !sourceView || sourceView.length !== (source.length >>> 2)) {
+        sourceView = new Uint32Array(source.buffer, source.byteOffset, source.length >>> 2);
+        sourceViewBuffer = source.buffer;
+      }
       const len = sourceView.length;
       for (let i = 0; i < len; i++) {
         const px = sourceView[i];
@@ -139,6 +148,7 @@ export function createPocketPogoRunner({
   let gameboy = null;
   let unbindControls = null;
   let unbindSoundToggle = null;
+  let unbindLifecycle = null;
   let soundEnabled = false;
   let muted = Boolean(audioPreference?.muted);
 
@@ -181,7 +191,12 @@ export function createPocketPogoRunner({
   }
 
   function bindSoundToggle() {
-    const toggle = () => setMuted(!isMuted());
+    const toggle = (event) => {
+      /* Mouse activation leaves focus on the button, which would make the
+       * next Enter press re-toggle it instead of pausing the game. */
+      if (!event || event.detail > 0) soundToggle?.blur?.();
+      setMuted(!isMuted());
+    };
     if (!soundToggle) return;
     if (unbindSoundToggle) unbindSoundToggle();
     renderSoundToggle();
@@ -189,8 +204,31 @@ export function createPocketPogoRunner({
     unbindSoundToggle = () => soundToggle.removeEventListener("click", toggle);
   }
 
+  /* Cartridge-write notifications are debounced inside the emulator, so flush
+   * the live SRAM buffer directly when the page goes away. */
+  function bindLifecycle() {
+    if (unbindLifecycle) unbindLifecycle();
+    unbindLifecycle = null;
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    const flush = () => saveStore.persist(gameboy);
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") flush();
+    };
+    window.addEventListener("pagehide", flush);
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+    unbindLifecycle = () => {
+      window.removeEventListener("pagehide", flush);
+      if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+    };
+  }
+
   async function loadRom() {
-    const response = await fetchRom(`${romUrl}?v=${now()}`);
+    const version = ROM_VERSION ?? String(now());
+    const response = await fetchRom(`${romUrl}?v=${version}`);
     if (!response.ok) throw new Error(`ROM fetch failed: ${response.status}`);
     return response.arrayBuffer();
   }
@@ -212,6 +250,7 @@ export function createPocketPogoRunner({
 
       gameboy.onFrameFinished((imageData) => screen.render(imageData));
       saveStore.bind(gameboy);
+      bindLifecycle();
 
       if (unbindControls) unbindControls();
       unbindControls = bindControls({ root: controlsRoot, input: gameboy.input, onInputStart: enableSound });

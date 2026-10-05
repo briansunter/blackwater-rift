@@ -26,6 +26,13 @@ function safelyReleasePointer(element, event) {
   }
 }
 
+/* Game keys must not steal Enter/Space activation from focused buttons. */
+function isInteractiveTarget(event) {
+  const target = event.target;
+  if (!target || typeof target.closest !== "function") return false;
+  return Boolean(target.closest("button, input, select, textarea, a"));
+}
+
 export function bindVirtualButtons({ root = document, input, bindings = CONTROL_BINDINGS, onInputStart = () => {} }) {
   const unbind = [];
   const activeSources = new Map();
@@ -117,17 +124,22 @@ export function bindDirectionalPads({ root = document, input, bindings = CONTROL
 
     const buttons = new Map(directions.map((control) => [control, pad.querySelector(`[data-key="${control}"]`)]));
     const setActiveControl = (control) => {
-      directions.forEach((direction) => {
-        setInputState(input, bindings, direction, direction === control);
-        buttons.get(direction)?.classList.toggle("active", direction === control);
-      });
+      if (control === activeControl) return;
+      /* Release only the direction this pad owns so a keyboard-held
+       * direction is not cancelled by a D-pad tap. */
+      if (activeControl) {
+        setInputState(input, bindings, activeControl, false);
+        buttons.get(activeControl)?.classList.remove("active");
+      }
+      setInputState(input, bindings, control, true);
+      buttons.get(control)?.classList.toggle("active", true);
       activeControl = control;
     };
     const clearActiveControl = () => {
-      directions.forEach((direction) => {
-        setInputState(input, bindings, direction, false);
-        buttons.get(direction)?.classList.remove("active");
-      });
+      if (activeControl) {
+        setInputState(input, bindings, activeControl, false);
+        buttons.get(activeControl)?.classList.remove("active");
+      }
       activeControl = null;
     };
     const controlFromPointer = (event) => {
@@ -169,6 +181,17 @@ export function bindDirectionalPads({ root = document, input, bindings = CONTROL
     pad.addEventListener("pointercancel", release);
     pad.addEventListener("pointerleave", release);
 
+    /* A hidden tab or a blurred window may never deliver the matching
+     * pointerup, which would leave the direction stuck down. */
+    const clear = () => {
+      activePointerId = null;
+      clearActiveControl();
+    };
+    if (typeof root.addEventListener === "function") {
+      root.addEventListener("blur", clear);
+      root.addEventListener("visibilitychange", clear);
+    }
+
     unbind.push(() => {
       activePointerId = null;
       clearActiveControl();
@@ -177,6 +200,10 @@ export function bindDirectionalPads({ root = document, input, bindings = CONTROL
       pad.removeEventListener("pointerup", release);
       pad.removeEventListener("pointercancel", release);
       pad.removeEventListener("pointerleave", release);
+      if (typeof root.removeEventListener === "function") {
+        root.removeEventListener("blur", clear);
+        root.removeEventListener("visibilitychange", clear);
+      }
     });
   });
 
@@ -196,6 +223,7 @@ export function bindKeyboardControls({
   const activeControls = new Map();
 
   const press = (event) => {
+    if (isInteractiveTarget(event)) return;
     const keyId = event.code || event.key;
     const control = keyboardBindings[keyId];
     if (!control) return;
@@ -213,6 +241,7 @@ export function bindKeyboardControls({
   };
 
   const release = (event) => {
+    if (isInteractiveTarget(event)) return;
     const keyId = event.code || event.key;
     const control = keyboardBindings[keyId];
     if (!control) return;
@@ -228,8 +257,13 @@ export function bindKeyboardControls({
 
   const clear = () => {
     activeCodes.clear();
-    activeControls.forEach((_codes, control) => setInputState(input, bindings, control, false));
     activeControls.clear();
+    /* Release every mapped control, not just the ones this binder tracked:
+     * the emulator's own keyboard manager writes the same input flags and
+     * does not release them on blur. */
+    Object.values(bindings).forEach((prop) => {
+      input[prop] = false;
+    });
   };
 
   root.addEventListener("keydown", press);

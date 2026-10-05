@@ -5,6 +5,11 @@ const base = process.env.GITHUB_ACTIONS === "true" && repository ? `/${repositor
 
 export default defineConfig({
   base,
+  define: {
+    /* Build stamp for the ROM URL so a fresh deploy is fetched once and
+     * cached afterwards instead of re-downloading on every page load. */
+    __ROM_VERSION__: JSON.stringify(Date.now().toString(36))
+  },
   build: {
     outDir: "site-dist"
   },

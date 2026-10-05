@@ -143,6 +143,39 @@ test("virtual buttons and keyboard bindings update emulator input", () => {
   unbindKeyboard();
 });
 
+test("keyboard ignores focused buttons and releases emulator-native keys on blur", () => {
+  const keyboardEvents = new Map();
+  const root = {
+    addEventListener(type, listener) {
+      keyboardEvents.set(type, listener);
+    },
+    removeEventListener(type, listener) {
+      if (keyboardEvents.get(type) === listener) keyboardEvents.delete(type);
+    }
+  };
+  const input = { isPressingA: false, isPressingStart: false };
+  const unbind = bindKeyboardControls({ root, input });
+
+  /* Enter on a focused button must keep its native activation. */
+  let prevented = false;
+  keyboardEvents.get("keydown")({
+    code: "Enter",
+    target: { closest: (selector) => (selector.includes("button") ? {} : null) },
+    preventDefault() {
+      prevented = true;
+    }
+  });
+  assert.equal(prevented, false);
+  assert.equal(input.isPressingStart, false);
+
+  /* The emulator's built-in keyboard manager writes the same flags; a blur
+   * must release them even though this binder never saw the keydown. */
+  input.isPressingA = true;
+  keyboardEvents.get("blur")({});
+  assert.equal(input.isPressingA, false);
+  unbind();
+});
+
 test("directional pad supports press-and-slide control", () => {
   const events = new Map();
   const buttons = new Map(["up", "down", "left", "right"].map((key) => [
@@ -177,6 +210,62 @@ test("directional pad supports press-and-slide control", () => {
   assert.equal(input.isPressingDown, true);
   events.get("pointerup")({ clientX: 60, clientY: 115, preventDefault() {} });
   assert.equal(input.isPressingDown, false);
+  unbind();
+});
+
+test("directional pad releases on blur and leaves keyboard directions alone", () => {
+  const events = new Map();
+  const rootEvents = new Map();
+  const buttons = new Map(["up", "down", "left", "right"].map((key) => [
+    key,
+    { classList: { toggle() {}, remove() {} } }
+  ]));
+  const pad = {
+    querySelector(selector) {
+      return buttons.get(selector.match(/"(.+)"/)[1]);
+    },
+    getBoundingClientRect() {
+      return { left: 10, top: 20, width: 100, height: 100 };
+    },
+    addEventListener(type, listener) {
+      events.set(type, listener);
+    },
+    removeEventListener(type, listener) {
+      if (events.get(type) === listener) events.delete(type);
+    }
+  };
+  const root = {
+    querySelectorAll: () => [pad],
+    addEventListener(type, listener) {
+      rootEvents.set(type, listener);
+    },
+    removeEventListener(type, listener) {
+      if (rootEvents.get(type) === listener) rootEvents.delete(type);
+    }
+  };
+  const input = {
+    isPressingUp: false,
+    isPressingDown: false,
+    isPressingLeft: false,
+    isPressingRight: false
+  };
+  const unbind = bindDirectionalPads({ root, input });
+
+  /* Keyboard holds up; tapping the pad left must not cancel it. */
+  input.isPressingUp = true;
+  events.get("pointerdown")({ clientX: 15, clientY: 70, pointerId: 7, preventDefault() {} });
+  assert.equal(input.isPressingLeft, true);
+  assert.equal(input.isPressingUp, true);
+
+  /* A hidden tab releases the pad direction. */
+  rootEvents.get("visibilitychange")({});
+  assert.equal(input.isPressingLeft, false);
+  assert.equal(input.isPressingUp, true, "keyboard-held direction survives a pad blur");
+
+  events.get("pointerdown")({ clientX: 15, clientY: 70, pointerId: 8, preventDefault() {} });
+  assert.equal(input.isPressingLeft, true);
+  rootEvents.get("blur")({});
+  assert.equal(input.isPressingLeft, false);
   unbind();
 });
 
