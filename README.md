@@ -95,7 +95,7 @@ Speed pickups raise movement speed from 0 (precise) to 3 (very fast, rare).
 
 ### Bombs
 
-Tapping **A** detonates a **screen-clearing bomb**: every enemy bullet is wiped from the field, every live enemy and boss part takes 4 damage, a five-point explosion cluster blooms around the Wisp, and you get one second of invulnerability to escape the resulting chaos. It is the "I'm about to die" button.
+Tapping **B** detonates a **screen-clearing bomb**: every enemy bullet is wiped from the field, every live enemy and boss part takes 4 damage, a five-point explosion cluster blooms around the Wisp, and you get one second of invulnerability to escape the resulting chaos. It is the "I'm about to die" button.
 
 Bombs are a consumable resource. You start each run with **3**, the count is capped at **9**, and **Bomb Capsules** dropped by destroyed enemies refill the stock. The current count is shown in the HUD as `B#` (so a fresh run reads `L3 P1 B3 V1` — three lives, weapon power 1, three bombs, speed 1).
 
@@ -126,7 +126,7 @@ Six stages, each with a unique terrain trick, a mid-stage hazard, and a named bo
 | 5 | Night Relay   | Storm Wraith       | ![](docs/screenshots/05-night-relay.png)                  |
 | 6 | Rift Heart    | Blackwater Core    | ![](docs/screenshots/06-rift-heart.png)                   |
 
-Bosses are deliberate set-pieces — a few sprite parts on top of a chunky background body, each with one strong mechanic and clear phases:
+Bosses are deliberate set-pieces — a few sprite parts on top of a chunky background body, each with one strong mechanic and clear phases. Mirror Manta's wing crystals deflect non-drill shots: aim for its center eye (or carry the Drill Beam) to break through phase 1.
 
 | Dockmaw Barge (Stage 1) | Blackwater Core (Stage 6) |
 |---|---|
@@ -202,6 +202,18 @@ line 143 ─┘
 ```
 
 Cost: zero sprites for the HUD, no per-line SCY juggling, and `SCY_REG` can be bumped freely. The wiring lives in `src-rom/main.c` around lines 89–105 and 189–191. See [ADR-0004](docs/adr/0004-hud-on-window-layer-with-mid-frame-disable.md).
+
+### Incremental playfield updates
+
+A full playfield rebuild is expensive on a 4 MHz CPU — all 17 visible map rows, each 20 tiles, with terrain generated per tile. Cycle measurement (`make debug-rom && npm run profile`) puts one full rebuild at ~150k cycles, more than two frame budgets. So the renderer only does one when the terrain genuinely changes wholesale: entering a stage or a menu rebuild.
+
+Everything else is patched in place:
+
+- **Scrolling** writes exactly one BG map row — the row that just scrolled into view.
+- **Opened terrain** (destructibles, gates) records the changed `(column, map row)` cells in `bw_game.terrain_patch_*`; the renderer repaints those rows and nothing else. The queue overflows into a full rebuild if a frame somehow changes more than `BW_TERRAIN_PATCH_MAX` cells.
+- **Boss appearance** touches only the two screen-fixed body rows.
+
+The Rift Heart escape used to rebuild the whole map at every scroll step (a >150k-cycle hitch every 16 frames); it now costs a single row update, leaving the game comfortably inside its frame budget during the finale.
 
 ### Object pool with generational handles
 
@@ -293,7 +305,7 @@ A GitHub Actions workflow at `.github/workflows/` builds the ROM, builds the sit
 
 ## Tests
 
-Three layers of tests, fastest first:
+Four layers of tests, fastest first:
 
 ```sh
 # Host-runnable C tests for game logic (millisecond feedback loop)
@@ -301,11 +313,23 @@ make test-c
 
 # ROM smoke + web module tests (build ROM, parse assets, drive the emulator)
 npm test
+
+# Headless end-to-end playthrough of the real ROM (boots, clears all six
+# stages, checks for stalls and crashes)
+make test-e2e
+
+# Cycle profiler against the real ROM: per-frame work in CPU cycles
+make debug-rom
+npm run profile                 # PROFILE_SCENARIO=play|boss|escape|full
+
+# Render any game state to a PNG for visual review
+npm run screenshot -- play 900 test-artifacts/shot.png
 ```
 
 - **C unit tests** (`test/c/test_logic.c`) link the portable logic files against host `cc` and exercise password round-trips, scene transitions, object pool lifecycle, etc.
 - **ROM smoke tests** (`test/rom-smoke.test.mjs`) verify the built `.gb` cart header, tile asset shape, and key invariants by parsing `assets.c` and the ROM directly.
 - **Web module tests** (`test/web-modules.test.mjs`) exercise the runner, screen, input bindings, and save store in isolation.
+- **E2E tests** (`test/e2e/`) boot `test-artifacts/blackwater-rift-debug.gb` in the same `gameboy-emulator` package the web shell uses, read `bw_game` straight out of WRAM via the linker map (field offsets derived from `game-logic.h`), and drive a full playthrough. `profile.mjs` instruction-steps the ROM to measure real cycle budgets; `screenshot.mjs` writes the emulator framebuffer to a PNG.
 
 ---
 
@@ -336,7 +360,8 @@ npm test
 │   ├── setup-gbdk.sh        # Fetches GBDK-2020 into .tools/
 │   └── render-art.mjs       # Compiles export_art.c, runs it, writes PNGs
 │
-├── test/                    # C, ROM, and web tests
+├── test/                    # C, ROM, web, and headless e2e tests
+│   └── e2e/                 #   Playthrough, cycle profiler, screenshot tools
 ├── docs/
 │   ├── adr/                 # Architecture decisions (the "why")
 │   ├── agents/              # Conventions for AI collaborators
@@ -366,4 +391,4 @@ npm test
 
 - `specification.md` — the original game design document (1,869 lines, exhaustive)
 - `CONTEXT.md` — the vocabulary designer/coder/player share (HUD, Pool, Handle, Password, Run state…)
-- `docs/adr/0001-…` through `0009-…` — the nine architectural decisions and their trade-offs
+- `docs/adr/0001-…` through `0011-…` — the eleven architectural decisions and their trade-offs

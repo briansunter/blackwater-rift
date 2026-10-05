@@ -12,7 +12,9 @@ LCCFLAGS := -Wf--max-allocs-per-node200000 -Wm-ynBLACKWATER -Wm-yt0x03 -Wm-yo4 -
 HOST_CC ?= cc
 HOST_CFLAGS := -std=c99 -Wall -Wextra -Wno-unused-parameter -O0 -g -Isrc-rom
 
-.PHONY: all clean check-gbdk test-c render-art
+DEBUG_ROM := test-artifacts/blackwater-rift-debug.gb
+
+.PHONY: all clean check-gbdk test-c test-e2e render-art debug-rom
 
 all: $(WEB_ROM)
 
@@ -31,6 +33,14 @@ test-c:
 	@mkdir -p test-artifacts
 	$(HOST_CC) $(HOST_CFLAGS) -o test-artifacts/test-logic test/c/test_logic.c src-rom/game-logic.c src-rom/enemies.c src-rom/bosses.c src-rom/password.c
 	./test-artifacts/test-logic
+
+# Debug build with a linker map so the headless e2e harness can find symbols.
+debug-rom: | check-gbdk
+	@mkdir -p test-artifacts
+	$(LCC) $(LCCFLAGS) -Wl-m -o $(DEBUG_ROM) $(SRC)
+
+test-e2e: debug-rom
+	node --test test/e2e/play.test.mjs
 
 render-art:
 	node scripts/render-art.mjs

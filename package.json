@@ -10,7 +10,10 @@
     "build": "npm run build:rom && npm run build:web",
     "dev": "vite --host 127.0.0.1",
     "render:art": "node scripts/render-art.mjs",
-    "test": "make test-c && npm run build:rom && node --test test/*.mjs"
+    "test": "make test-c && npm run build:rom && node --test test/*.mjs",
+    "test:e2e": "make test-e2e",
+    "profile": "node test/e2e/profile.mjs",
+    "screenshot": "node test/e2e/screenshot.mjs"
   },
   "dependencies": {
     "gameboy-emulator": "1.1.2",
