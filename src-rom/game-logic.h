@@ -25,6 +25,8 @@
 #define BW_MAX_LIVES 9u
 #define BW_MAX_RENDER_SPRITES 40u
 #define BW_CHARGE_FULL 90u
+#define BW_TERRAIN_PATCH_MAX 12u
+#define BW_TERRAIN_PATCH_FULL 0xffu
 #define BW_FIX(v) ((int32_t)(v) * (1L << BW_FP_SHIFT))
 
 typedef struct BWInput {
@@ -215,12 +217,18 @@ typedef struct BWGame {
     uint8_t intro_timer;
     uint8_t splash_timer;
     uint8_t last_sfx;
+    uint8_t boss_warning_played;
     uint8_t medal_spawned;
     uint8_t midboss_spawned;
     uint8_t password_mode;
     uint8_t password_cursor;
     uint8_t password_error_timer;
-    uint8_t terrain_version;
+    /* Tiles opened since the last render: (x, BG map row) cells the renderer
+     * patches in place instead of rebuilding the whole playfield. */
+    uint8_t terrain_patch_count;
+    uint8_t terrain_patch_full;
+    uint8_t terrain_patch_x[BW_TERRAIN_PATCH_MAX];
+    uint8_t terrain_patch_row[BW_TERRAIN_PATCH_MAX];
 
     uint16_t scroll_y;
     uint16_t stage_timer;
@@ -256,6 +264,9 @@ void bw_make_password(char *out_password) BW_PASSWORD_BANKED;
 uint8_t bw_load_password(const char *password) BW_PASSWORD_BANKED;
 uint8_t bw_password_next_cursor(uint8_t cursor, int8_t dir) BW_PASSWORD_BANKED;
 char bw_password_cycle_char(char c, int8_t dir, uint8_t weapon_only) BW_PASSWORD_BANKED;
+/* Copies pending terrain patches and clears them. Returns the number written,
+ * or BW_TERRAIN_PATCH_FULL when the renderer should rebuild everything. */
+uint8_t bw_take_terrain_patches(uint8_t *out_x, uint8_t *out_row, uint8_t max_count) BW_BANKED;
 uint8_t bw_consume_sfx(void) BW_BANKED;
 uint8_t bw_player_x_px(void) BW_BANKED;
 uint8_t bw_player_y_px(void) BW_BANKED;

@@ -250,16 +250,52 @@ static uint8_t terrain_open_at(uint8_t stage, uint8_t x, uint16_t row) {
     return 0u;
 }
 
+/* The renderer patches opened tiles in place. Map rows follow the render
+ * convention: a world row `r` is drawn at BG map row (r + 2) mod 32. */
+static void record_terrain_patch(uint8_t x, uint16_t world_row) {
+    uint8_t slot;
+    if (bw_game.terrain_patch_count >= BW_TERRAIN_PATCH_MAX) {
+        bw_game.terrain_patch_full = 1u;
+        return;
+    }
+    slot = bw_game.terrain_patch_count;
+    bw_game.terrain_patch_x[slot] = x;
+    bw_game.terrain_patch_row[slot] = (uint8_t)((world_row + 2u) & 31u);
+    bw_game.terrain_patch_count = (uint8_t)(slot + 1u);
+}
+
+uint8_t bw_take_terrain_patches(uint8_t *out_x, uint8_t *out_row, uint8_t max_count) BW_BANKED {
+    uint8_t count;
+    uint8_t i;
+    count = bw_game.terrain_patch_count;
+    if (bw_game.terrain_patch_full) {
+        bw_game.terrain_patch_count = 0u;
+        bw_game.terrain_patch_full = 0u;
+        return BW_TERRAIN_PATCH_FULL;
+    }
+    if (count > max_count) count = max_count;
+    for (i = 0u; i < count; i++) {
+        out_x[i] = bw_game.terrain_patch_x[i];
+        out_row[i] = bw_game.terrain_patch_row[i];
+    }
+    bw_game.terrain_patch_count = 0u;
+    return count;
+}
+
 static void open_terrain(uint8_t stage, uint8_t x, uint16_t row) {
     uint8_t slot;
     if (terrain_open_at(stage, x, row)) return;
     slot = terrain_open_count;
     if (slot < BW_TERRAIN_OPEN_MAX) terrain_open_count++;
-    else slot = (uint8_t)(bw_game.frame % BW_TERRAIN_OPEN_MAX);
+    else {
+        slot = (uint8_t)(bw_game.frame % BW_TERRAIN_OPEN_MAX);
+        /* The evicted tile reverts to its solid form; patch that cell too. */
+        record_terrain_patch(terrain_open_x[slot], terrain_open_row[slot]);
+    }
     terrain_open_stage[slot] = stage;
     terrain_open_x[slot] = x;
     terrain_open_row[slot] = row;
-    bw_game.terrain_version++;
+    record_terrain_patch(x, row);
 }
 
 static uint8_t stage_0_tile_at(uint8_t x, uint16_t row) {
@@ -588,6 +624,10 @@ static void clear_enemy_bullets(void) {
 
 }
 
+void bw_clear_enemy_bullets(void) {
+    clear_enemy_bullets();
+}
+
 static void respawn_player(void) {
     BWPosition *p;
     BWVelocity *v;
@@ -610,6 +650,9 @@ static void respawn_player(void) {
 static void player_hit(void) {
     BWPosition *p;
     if (bw_game.invuln_timer || bw_game.player_dead) return;
+    /* The stage is won once the boss falls; leftover fire must not turn the
+     * victory window into a game over. */
+    if (bw_game.boss_defeated) return;
     if (bw_game.shield) {
         bw_game.shield = 0u;
         bw_game.invuln_timer = 90u;
@@ -1020,6 +1063,7 @@ static void update_player(uint8_t mask) {
     int16_t target_y;
     int32_t old_x;
     int32_t old_y;
+    uint8_t was_stuck;
     uint8_t fbit;
     uint8_t bbit;
     uint8_t fire_down;
@@ -1038,12 +1082,17 @@ static void update_player(uint8_t mask) {
     if ((mask & 0x01u) && !(mask & 0x02u)) target_y = (int16_t)-speed;
     if ((mask & 0x02u) && !(mask & 0x01u)) target_y = speed;
 
+    /* Terrain can close around the Wisp (Rift Heart escape walls, destructible
+     * ring eviction). If it is already inside a solid tile, let it move out
+     * instead of rejecting every step, which would trap it forever. */
+    was_stuck = player_overlaps_tile_kind(p, 0u);
+
     v->x = approach_i16(v->x, target_x, BW_PLAYER_ACCEL);
     v->y = approach_i16(v->y, target_y, BW_PLAYER_ACCEL);
     old_x = p->x;
     p->x += v->x;
     p->x = clamp_fix_i32(p->x, BW_PLAYER_MIN_X, BW_PLAYER_MAX_X);
-    if (player_overlaps_tile_kind(p, 0u)) {
+    if (!was_stuck && player_overlaps_tile_kind(p, 0u)) {
         p->x = old_x;
         v->x = 0;
     }
@@ -1051,7 +1100,7 @@ static void update_player(uint8_t mask) {
     old_y = p->y;
     p->y += v->y;
     p->y = clamp_fix_i32(p->y, BW_PLAYER_MIN_Y, BW_PLAYER_MAX_Y);
-    if (player_overlaps_tile_kind(p, 0u)) {
+    if (!was_stuck && player_overlaps_tile_kind(p, 0u)) {
         p->y = old_y;
         v->y = 0;
     }
@@ -1157,6 +1206,7 @@ static void update_objects(void) {
 static uint8_t hostile_idx[BW_POOL_CAP];
 static uint8_t shot_idx[BW_POOL_CAP];
 static uint8_t target_idx[BW_POOL_CAP];
+static uint8_t collision_gen[BW_POOL_CAP];
 static int16_t collision_x[BW_POOL_CAP];
 static int16_t collision_y[BW_POOL_CAP];
 static uint8_t collision_w[BW_POOL_CAP];
@@ -1195,6 +1245,7 @@ static void resolve_collisions(void) {
         o = &bw_pool[i].obj;
         p = &bw_pool[i].pos;
         c = &bw_pool[i].col;
+        collision_gen[i] = bw_pool_gen[i];
         collision_x[i] = (int16_t)(p->x >> BW_FP_SHIFT) + c->ox;
         collision_y[i] = (int16_t)(p->y >> BW_FP_SHIFT) + c->oy;
         collision_w[i] = c->w;
@@ -1227,7 +1278,9 @@ static void resolve_collisions(void) {
     if (entity_rect(bw_game.player, &px, &py, &pw, &ph) && !bw_game.player_dead) {
         for (k = 0u; k < hostile_count; k++) {
             i = hostile_idx[k];
-            if (!bw_pool_alive[i]) continue;
+            /* Slots can be recycled mid-pass; a generation mismatch means the
+             * cached rect belongs to a dead object. */
+            if (!bw_pool_alive[i] || bw_pool_gen[i] != collision_gen[i]) continue;
             {
                 BWObject *o = &bw_pool[i].obj;
                 BWHandle eh = BW_MAKE_HANDLE(i, bw_pool_gen[i]);
@@ -1247,7 +1300,7 @@ static void resolve_collisions(void) {
 
     for (k = 0u; k < shot_count; k++) {
         i = shot_idx[k];
-        if (!bw_pool_alive[i]) continue;
+        if (!bw_pool_alive[i] || bw_pool_gen[i] != collision_gen[i]) continue;
         {
             BWObject *shot = &bw_pool[i].obj;
             BWHandle sh_h = BW_MAKE_HANDLE(i, bw_pool_gen[i]);
@@ -1261,7 +1314,7 @@ static void resolve_collisions(void) {
             }
             for (j = 0u; j < target_count; j++) {
                 uint8_t ti = target_idx[j];
-                if (!bw_pool_alive[ti]) continue;
+                if (!bw_pool_alive[ti] || bw_pool_gen[ti] != collision_gen[ti]) continue;
                 {
                     BWObject *target = &bw_pool[ti].obj;
                     BWHandle th = BW_MAKE_HANDLE(ti, bw_pool_gen[ti]);
@@ -1284,9 +1337,18 @@ static void resolve_collisions(void) {
                         bw_game.stage == BW_BOSS_MIRROR_MANTA &&
                         bw_game.boss_phase == 1u &&
                         shot->subtype != BW_WEAPON_DRILL) {
-                        fire_enemy_shot(sx, sy, 0, difficulty_bullet_speed(), 0u);
-                        bw_pool_despawn(sh_h);
-                        break;
+                        /* Wing crystals reflect, the center eye takes the hit.
+                         * Without a center gap a pilot without the drill could
+                         * never break through phase 1. */
+                        int16_t core_x = (int16_t)(tx + (int16_t)(tw >> 1u));
+                        int16_t shot_x = (int16_t)(sx + (int16_t)(sw >> 1u));
+                        int16_t core_delta = (int16_t)(shot_x - core_x);
+                        if (core_delta < 0) core_delta = (int16_t)-core_delta;
+                        if (core_delta > 6) {
+                            fire_enemy_shot(sx, sy, 0, difficulty_bullet_speed(), 0u);
+                            bw_pool_despawn(sh_h);
+                            break;
+                        }
                     }
                     damage_entity(th, shot->hp);
                     if (shot->flags & BW_FLAG_LASER) {
@@ -1360,7 +1422,8 @@ static void update_stage_flow(void) {
             stage_wave(bw_game.stage, wave);
             bw_game.next_wave = (uint16_t)(bw_game.next_wave + 95u);
         }
-        if (bw_game.stage_timer >= (uint16_t)(BW_NORMAL_STAGE_END - BW_BOSS_WARNING_FRAMES) && bw_game.last_sfx != BW_SFX_WARNING) {
+        if (bw_game.stage_timer >= (uint16_t)(BW_NORMAL_STAGE_END - BW_BOSS_WARNING_FRAMES) && !bw_game.boss_warning_played) {
+            bw_game.boss_warning_played = 1u;
             set_sfx(BW_SFX_WARNING);
         }
     }
@@ -1409,10 +1472,12 @@ static void init_stage_common(uint8_t stage) {
     bw_game.boss_hp = 0u;
     bw_game.boss_max_hp = 0u;
     bw_game.clear_timer = 0u;
+    bw_game.boss_warning_played = 0u;
     bw_game.medal_spawned = 0u;
     bw_game.midboss_spawned = 0u;
     terrain_open_count = 0u;
-    bw_game.terrain_version++;
+    bw_game.terrain_patch_count = 0u;
+    bw_game.terrain_patch_full = 0u;
     bw_game.charge_frames = 0u;
     bw_game.charge_pinged = 0u;
     bw_game.fire_cooldown = 0u;

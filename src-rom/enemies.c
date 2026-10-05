@@ -95,7 +95,9 @@ static void update_signal_wasp(BWObject *o, BWVelocity *v, int16_t x, int16_t y)
 /* Returns non-zero if the entity self-despawned. */
 static uint8_t update_chain_mine(BWHandle entity, BWObject *o, BWVelocity *v, int16_t x, int16_t y) {
     (void)v;
-    if (o->timer <= 120u && o->hp > 0) return 0u;
+    /* Regular mines are a timed hazard; minibosses fight until killed (or
+     * until they drift off the bottom like any other enemy). */
+    if (o->hp > 0 && (((o->flags & BW_FLAG_MINIBOSS) != 0u) || o->timer <= 120u)) return 0u;
     fire_enemy_shot(x, y, BW_FIX(1), BW_FIX(1), 1u);
     fire_enemy_shot(x, y, (int16_t)-BW_FIX(1), BW_FIX(1), 1u);
     spawn_explosion(x, y);

@@ -47,10 +47,13 @@
 static uint8_t bg_map[BW_SCREEN_TILES_W * PLAY_BG_TILES_H];
 static BWSpriteEntry sprite_entries[BW_MAX_RENDER_SPRITES];
 static uint8_t play_bg_stage = 0xffu;
-static uint8_t play_bg_scene = 0xffu;
+static uint8_t play_bg_full = 1u;
 static uint8_t play_bg_boss = 0xffu;
-static uint8_t play_bg_terrain = 0xffu;
 static uint8_t play_bg_scroll_tile = 0xffu;
+static uint8_t play_pause_overlay = 0u;
+static uint8_t play_pause_overlay_row = 0u;
+static uint8_t play_patch_x[BW_TERRAIN_PATCH_MAX];
+static uint8_t play_patch_row[BW_TERRAIN_PATCH_MAX];
 static uint8_t play_last_sprite_count = 0u;
 static uint8_t ui_last_scene = 0xffu;
 static uint8_t ui_last_choice = 0xffu;
@@ -173,7 +176,8 @@ static void clear_screen(uint8_t tile) {
     reset_bkg_scroll();
     for (i = 0u; i < (uint16_t)(BW_SCREEN_TILES_W * BW_SCREEN_TILES_H); i++) bg_map[i] = tile;
     set_bkg_tiles(0, 0, BW_SCREEN_TILES_W, BW_SCREEN_TILES_H, bg_map);
-    play_bg_scene = 0xffu;
+    play_bg_full = 1u;
+    play_pause_overlay = 0u;
 }
 
 static uint8_t text_to_tiles(uint8_t x, const char *text) {
@@ -446,40 +450,104 @@ static void render_intro(void) {
     }
 }
 
+/* Builds one BG map row and writes it, applying the boss body overlay when
+ * the row is one of the two screen-fixed body rows. */
+static void paint_play_row(uint8_t map_row, uint16_t world_row, uint8_t scroll_tile, uint8_t boss_state) {
+    uint8_t *row_buf = &bg_map[BW_HUD_TILES_H * BW_SCREEN_TILES_W];
+    uint8_t body_offset;
+    bw_build_bg_row(row_buf, world_row);
+    if (boss_state) {
+        body_offset = (uint8_t)(map_row - scroll_tile);
+        if (body_offset == 3u) {
+            row_buf[8] = BW_TILE_BOSS_BODY;
+            row_buf[9] = BW_TILE_BOSS_BODY;
+            row_buf[10] = BW_TILE_BOSS_BODY;
+            row_buf[11] = BW_TILE_BOSS_BODY;
+        } else if (body_offset == 4u) {
+            row_buf[9] = BW_TILE_BOSS_BODY;
+            row_buf[10] = BW_TILE_BOSS_BODY;
+        }
+    }
+    set_bkg_tiles(0u, map_row, BW_SCREEN_TILES_W, 1u, row_buf);
+}
+
+static void rebuild_play_background(uint8_t scroll_tile) {
+    uint8_t i;
+    bw_build_scrolled_bg(bg_map);
+    for (i = BW_HUD_TILES_H; i < PLAY_BG_TILES_H; i++) {
+        set_bkg_tiles(0u, (uint8_t)((scroll_tile + i) & 31u), BW_SCREEN_TILES_W, 1u, &bg_map[(uint16_t)i * BW_SCREEN_TILES_W]);
+    }
+    play_bg_scroll_tile = scroll_tile;
+}
+
 static void render_play(void) {
     uint8_t count;
     uint8_t i;
     uint8_t boss_state;
-    uint8_t bg_reset;
+    uint8_t boss_changed;
     uint8_t scroll_tile;
+    uint8_t patch_count;
     char hud[21];
     boss_state = (uint8_t)(bw_game.boss_spawned && !bw_game.boss_defeated);
     WY_REG = 0u;
     SCY_REG = (uint8_t)bw_game.scroll_y;
     scroll_tile = (uint8_t)(bw_game.scroll_y >> 3);
-    bg_reset = (uint8_t)(play_bg_stage != bw_game.stage ||
-                         play_bg_scene != bw_game.scene ||
-                         play_bg_boss != boss_state ||
-                         play_bg_terrain != bw_game.terrain_version);
-    if (bg_reset || play_bg_scroll_tile != scroll_tile) {
-        uint8_t scroll_delta = (uint8_t)(play_bg_scroll_tile - scroll_tile);
-        if (bg_reset || boss_state || scroll_delta > 1u) {
-            bw_build_scrolled_bg(bg_map);
-            for (i = BW_HUD_TILES_H; i < PLAY_BG_TILES_H; i++) {
-                set_bkg_tiles(0u, (uint8_t)((scroll_tile + i) & 31u), BW_SCREEN_TILES_W, 1u, &bg_map[(uint16_t)i * BW_SCREEN_TILES_W]);
-            }
+    boss_changed = (uint8_t)(play_bg_boss != boss_state);
+
+    if (play_bg_full || play_bg_stage != bw_game.stage) {
+        rebuild_play_background(scroll_tile);
+        play_bg_full = 0u;
+        bw_take_terrain_patches(play_patch_x, play_patch_row, BW_TERRAIN_PATCH_MAX); /* covered by the rebuild */
+    } else {
+        patch_count = bw_take_terrain_patches(play_patch_x, play_patch_row, BW_TERRAIN_PATCH_MAX);
+        if (patch_count == BW_TERRAIN_PATCH_FULL) {
+            rebuild_play_background(scroll_tile);
         } else {
-            uint16_t new_row = (uint16_t)(bw_game.scroll_y >> 3);
-            uint8_t *row_buf = &bg_map[BW_HUD_TILES_H * BW_SCREEN_TILES_W];
-            bw_build_bg_row(row_buf, new_row);
-            set_bkg_tiles(0u, (uint8_t)((scroll_tile + BW_HUD_TILES_H) & 31u), BW_SCREEN_TILES_W, 1u, row_buf);
+            if (play_bg_scroll_tile != scroll_tile) {
+                uint8_t scroll_delta = (uint8_t)(play_bg_scroll_tile - scroll_tile);
+                if (scroll_delta == 1u || scroll_delta == 0xffu) {
+                    /* Exactly one map row scrolled into view: patch it. */
+                    uint8_t row_index = (scroll_delta == 1u) ? BW_HUD_TILES_H : (uint8_t)(PLAY_BG_TILES_H - 1u);
+                    uint8_t map_row = (uint8_t)((scroll_tile + row_index) & 31u);
+                    paint_play_row(map_row, (uint16_t)(scroll_tile + row_index - BW_HUD_TILES_H), scroll_tile, boss_state);
+                    play_bg_scroll_tile = scroll_tile;
+                } else {
+                    /* Big jump (continue warp): rebuild everything. */
+                    rebuild_play_background(scroll_tile);
+                }
+            }
+            if (boss_changed) {
+                /* Only the two screen-fixed body rows change when the boss
+                 * appears or dies: repaint those instead of the map. */
+                uint8_t row;
+                for (row = 3u; row <= 4u; row++) {
+                    uint8_t map_row = (uint8_t)((scroll_tile + row) & 31u);
+                    paint_play_row(map_row, (uint16_t)(scroll_tile + row - BW_HUD_TILES_H), scroll_tile, boss_state);
+                }
+            }
+            for (i = 0u; i < patch_count; i++) {
+                uint8_t offset = (uint8_t)(play_patch_row[i] - scroll_tile);
+                if (offset >= BW_HUD_TILES_H && offset < (uint8_t)PLAY_BG_TILES_H) {
+                    paint_play_row(play_patch_row[i], (uint16_t)(scroll_tile + offset - BW_HUD_TILES_H), scroll_tile, boss_state);
+                }
+            }
         }
-        play_bg_stage = bw_game.stage;
-        play_bg_scene = bw_game.scene;
-        play_bg_boss = boss_state;
-        play_bg_terrain = bw_game.terrain_version;
-        play_bg_scroll_tile = scroll_tile;
     }
+
+    if (play_pause_overlay && bw_game.scene == BW_SCENE_PLAY) {
+        /* Repair the single "P" tile the pause overlay wrote onto the BG. */
+        uint8_t offset = (uint8_t)(play_pause_overlay_row - scroll_tile);
+        uint8_t tile;
+        uint8_t *row_buf = &bg_map[BW_HUD_TILES_H * BW_SCREEN_TILES_W];
+        bw_build_bg_row(row_buf, (uint16_t)(scroll_tile + offset - BW_HUD_TILES_H));
+        tile = row_buf[9];
+        set_bkg_tiles(9u, play_pause_overlay_row, 1u, 1u, &tile);
+        play_pause_overlay = 0u;
+    }
+
+    play_bg_stage = bw_game.stage;
+    play_bg_boss = boss_state;
+
     bw_format_hud(hud);
     hud[20] = 0;
     draw_win_text(0u, 0u, hud);
@@ -495,8 +563,14 @@ static void render_play(void) {
 }
 
 static void render_pause(void) {
+    uint8_t scroll_tile;
     render_play();
-    draw_center(7u, "P");
+    /* The pause mark is drawn on the BG map row that is at screen row 7 for
+     * the current scroll; a fixed map row would scroll off screen. */
+    scroll_tile = (uint8_t)(bw_game.scroll_y >> 3);
+    play_pause_overlay_row = (uint8_t)((scroll_tile + 7u) & 31u);
+    draw_text(9u, play_pause_overlay_row, "P");
+    play_pause_overlay = 1u;
 }
 
 static void render_stage_clear(void) {
@@ -538,7 +612,7 @@ static void render_password(void) {
         bgmap_center(11u, "PRESS A");
     }
     set_bkg_tiles(0u, 0u, BW_SCREEN_TILES_W, BW_SCREEN_TILES_H, bg_map);
-    play_bg_scene = 0xffu;
+    play_bg_full = 1u;
 }
 
 static void render_game_over(void) {

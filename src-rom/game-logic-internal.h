@@ -39,6 +39,8 @@ typedef struct BWObject {
 
 void bw_pool_despawn(BWHandle h);
 
+void bw_clear_enemy_bullets(void);
+
 BWHandle spawn_enemy(uint8_t type, int16_t x, int16_t y, int8_t pattern);
 void fire_enemy_shot(int16_t x, int16_t y, int16_t vx, int16_t vy, uint8_t heavy);
 void spawn_laser_column(int16_t x, int16_t y_top, uint8_t active);

@@ -1855,17 +1855,27 @@ static void test_mirror_manta_reflects_non_drill_shots(void) {
     uint8_t reflected;
     uint8_t i;
 
+    /* Off-center shot hits a reflective wing: it is deflected and the boss
+     * takes no damage. */
     hp_before = setup_mirror_manta_reflection(BW_WEAPON_NEEDLE);
+    bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 68, 122);
     enemy_shots_before = bw_count_objects(BW_OBJ_ENEMY_SHOT);
     press_b();
     reflected = 0u;
-    for (i = 0u; i < 6u && !reflected; i++) {
+    for (i = 0u; i < 8u && !reflected; i++) {
         run_safe_frames(1u);
         reflected = (uint8_t)(bw_count_objects(BW_OBJ_ENEMY_SHOT) > enemy_shots_before);
     }
     assert(reflected);
     assert(sprite_has_tile(18u));
     assert(bw_game.boss_hp == hp_before);
+
+    /* Center shot hits the eye: any weapon chips through phase 1, so a pilot
+     * without the drill cannot be soft-locked. */
+    hp_before = setup_mirror_manta_reflection(BW_WEAPON_NEEDLE);
+    press_b();
+    for (i = 0u; i < 12u && bw_game.boss_hp == hp_before; i++) run_safe_frames(1u);
+    assert(bw_game.boss_hp < hp_before);
 
     hp_before = setup_mirror_manta_reflection(BW_WEAPON_DRILL);
     press_b();
@@ -2172,6 +2182,179 @@ static void test_laser_warnings_and_boss_mechanics(void) {
     puts("PASS laser warnings and boss mechanics");
 }
 
+static void test_recycled_pool_slot_does_not_phantom_hit(void) {
+    /* Shot 1 kills the dart, freeing slot 0. Shot 2 kills the shellback; its
+     * explosion takes shot 1's freed slot and the spawned larva lands in the
+     * dead dart's slot 0 — which is still in the frame's target list. A third
+     * shot aimed at the dart's old position must not hit the larva there. */
+    bw_init();
+    bw_game.scene = bw_start_stage(5u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.invuln_timer = 255u;
+    bw_game.boss_spawned = 1u;
+
+    bw_test_spawn_enemy(BW_ENEMY_SKIM_DART, 40, 40);
+    bw_test_spawn_enemy(BW_ENEMY_SHELLBACK, 88, 80);
+    bw_test_spawn_player_shot(40, 40, 2u);
+    bw_test_spawn_player_shot(88, 76, 5u);
+    bw_test_spawn_player_shot(40, 40, 2u);
+    world_tick();
+
+    assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_SKIM_DART) == 0u);
+    assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_SHELLBACK) == 0u);
+    assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_RIFT_LARVA) == 1u);
+    assert(bw_game.score == 500u);
+    puts("PASS recycled pool slot does not phantom-hit");
+}
+
+static void test_boss_victory_window_survives_leftover_fire(void) {
+    /* Boss down, clear timer running, one enemy bullet still in flight and the
+     * pilot on their last life: the stage clear must proceed. */
+    bw_init();
+    bw_game.scene = bw_start_stage(0u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.lives = 1u;
+    bw_game.invuln_timer = 0u;
+    bw_game.boss_spawned = 1u;
+    bw_game.boss_defeated = 1u;
+    bw_game.clear_timer = 8u;
+    bw_test_spawn_enemy_shot(80, 122, 0u);
+    run_frames(300u);
+    assert(bw_game.lives == 1u);
+    assert(bw_game.highest_stage == 1u);
+    assert(bw_game.scene == BW_SCENE_STAGE_INTRO || bw_game.scene == BW_SCENE_PLAY);
+
+    /* Final stage: the same window must award the ending and both unlocks. */
+    bw_init();
+    bw_game.scene = bw_start_stage(5u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.lives = 1u;
+    bw_game.invuln_timer = 0u;
+    bw_game.boss_spawned = 1u;
+    bw_game.boss_defeated = 1u;
+    bw_game.clear_timer = 8u;
+    bw_test_spawn_enemy_shot(80, 122, 0u);
+    run_frames(40u);
+    assert(bw_game.lives == 1u);
+    assert(bw_game.scene == BW_SCENE_ENDING);
+    assert(bw_game.boss_trial_unlocked == 1u);
+    assert(bw_game.sound_test_unlocked == 1u);
+    puts("PASS boss victory window survives leftover fire");
+}
+
+static void test_boss_warning_cue_plays_once(void) {
+    uint8_t warning_count = 0u;
+    uint8_t i;
+
+    bw_init();
+    bw_game.scene = bw_start_stage(0u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.invuln_timer = 255u;
+    bw_game.midboss_spawned = 1u;
+    bw_game.stage_timer = 1130u;
+
+    for (i = 0u; i < 8u; i++) {
+        tick_empty();
+        if (bw_consume_sfx() == BW_SFX_WARNING) warning_count++;
+    }
+    assert(warning_count == 1u);
+    puts("PASS boss warning cue plays once");
+}
+
+static void test_miniboss_chain_mine_holds_fuse(void) {
+    bw_init();
+    bw_game.scene = bw_start_stage(1u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.invuln_timer = 255u;
+    bw_game.stage_timer = 609u;
+    bw_game.next_wave = 2000u;
+    world_tick();
+    assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_CHAIN_MINE) == 1u);
+
+    /* The regular 120-tick fuse would detonate well before this. */
+    run_safe_frames(250u);
+    assert(bw_count_objects_of(BW_OBJ_ENEMY, BW_ENEMY_CHAIN_MINE) == 1u);
+    puts("PASS miniboss chain mine holds fuse");
+}
+
+static void test_blackwater_core_phase_two_takes_damage(void) {
+    uint16_t hp_before;
+    uint8_t i;
+
+    bw_init();
+    bw_game.scene = bw_start_stage(5u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.invuln_timer = 255u;
+    bw_game.stage_timer = 1219u;
+    world_tick();
+    assert(bw_game.boss_spawned);
+    bw_game.boss_hp = (uint16_t)(bw_game.boss_max_hp / 4u);
+    world_tick();
+    assert(bw_game.boss_phase == 2u);
+
+    bw_test_set_object_position(BW_OBJ_BOSS_PART, BW_BOSS_BLACKWATER_CORE, 80, 35);
+    hp_before = bw_game.boss_hp;
+    bw_test_spawn_player_shot(80, 42, 3u);
+    for (i = 0u; i < 8u && bw_game.boss_hp == hp_before; i++) world_tick();
+    assert(bw_game.boss_hp < hp_before);
+    puts("PASS blackwater core phase two takes damage");
+}
+
+static void test_player_escapes_terrain_that_closes_in(void) {
+    BWInput input;
+    uint8_t i;
+
+    bw_init();
+    bw_game.scene = bw_start_stage(5u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.boss_spawned = 1u;
+    bw_game.boss_phase = 2u; /* Rift Heart walls cover x < 4 and x > 15 */
+    bw_game.invuln_timer = 255u;
+    bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 12, 100);
+
+    memset(&input, 0, sizeof(input));
+    input.right = 1u;
+    for (i = 0u; i < 90u; i++) {
+        bw_game.invuln_timer = 255u;
+        bw_update(&input);
+    }
+    assert(bw_player_x_px() > 40u);
+    puts("PASS player escapes terrain that closes in");
+}
+
+static void test_terrain_patches_mark_opened_cells(void) {
+    uint8_t xs[BW_TERRAIN_PATCH_MAX];
+    uint8_t rows[BW_TERRAIN_PATCH_MAX];
+    uint8_t count;
+    uint8_t found;
+    uint8_t i;
+
+    bw_init();
+    bw_game.scene = bw_start_stage(2u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.invuln_timer = 255u;
+    bw_game.boss_spawned = 1u;
+    bw_game.scroll_y = 48u;
+    bw_take_terrain_patches(xs, rows, BW_TERRAIN_PATCH_MAX); /* drop leftovers */
+
+    press_b();
+    release_all();
+    run_frames(12u);
+
+    count = bw_take_terrain_patches(xs, rows, BW_TERRAIN_PATCH_MAX);
+    assert(count != 0u);
+    assert(count != BW_TERRAIN_PATCH_FULL);
+    found = 0u;
+    for (i = 0u; i < count; i++) {
+        /* The gate sits at world row 14, which renders at map row 16. */
+        if ((xs[i] == 9u || xs[i] == 10u) && rows[i] == 16u) found = 1u;
+    }
+    assert(found);
+    /* Taking the patches clears them. */
+    assert(bw_take_terrain_patches(xs, rows, BW_TERRAIN_PATCH_MAX) == 0u);
+    puts("PASS terrain patches mark opened cells");
+}
+
 int main(void) {
     test_static_content();
     test_start_modes_and_terrain();
@@ -2229,6 +2412,13 @@ int main(void) {
     test_blackwater_core_shell_nodes_gate_brain();
     test_blackwater_core_brain_shields_rotate();
     test_laser_warnings_and_boss_mechanics();
+    test_recycled_pool_slot_does_not_phantom_hit();
+    test_boss_victory_window_survives_leftover_fire();
+    test_boss_warning_cue_plays_once();
+    test_miniboss_chain_mine_holds_fuse();
+    test_blackwater_core_phase_two_takes_damage();
+    test_player_escapes_terrain_that_closes_in();
+    test_terrain_patches_mark_opened_cells();
     puts("All C tests passed.");
     return 0;
 }

@@ -143,6 +143,8 @@ void update_boss(BWObject *o, BWPosition *p, BWVelocity *v) {
     if (bw_game.boss_hp == 0u) {
         bw_game.boss_defeated = 1u;
         bw_game.clear_timer = 90u;
+        bw_clear_enemy_bullets();
+        if (bw_game.invuln_timer < 150u) bw_game.invuln_timer = 150u;
         bw_game.score += 10000u;
         bw_game.score += (uint32_t)bw_game.lives * 5000u;
         bw_game.score += boss_time_bonus();
