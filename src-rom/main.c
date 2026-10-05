@@ -205,6 +205,14 @@ static void draw_center(uint8_t y, const char *text) {
     draw_text((uint8_t)((20u - len) >> 1), y, text);
 }
 
+static void apply_feedback_palette(void) {
+    uint8_t pal;
+    if (bw_game.scene == BW_SCENE_SPLASH || bw_game.scene == BW_SCENE_TITLE) return;
+    pal = bw_game.palette_flash ? BGP_INVERT : BGP_NORMAL;
+    BGP_REG = pal;
+    OBP0_REG = pal;
+}
+
 static void draw_score_6(uint8_t x, uint8_t y) {
     char buf[7];
     bw_format_score_6(buf, bw_game.score);
@@ -216,8 +224,23 @@ static void draw_hud_detail(void) {
     char line[21];
     uint8_t i;
     uint8_t cursor;
+    const char *banner;
     memset(line, ' ', 20u);
     line[20] = 0;
+
+    banner = 0;
+    if (bw_game.hit_timer) {
+        if (bw_game.hit_cause == BW_HIT_BLOCKED) banner = "BLOCKED";
+        else if (bw_game.hit_cause == BW_HIT_BULLET) banner = "BULLET";
+        else if (bw_game.hit_cause == BW_HIT_RAM) banner = "RAMMED";
+        else if (bw_game.hit_cause == BW_HIT_HAZARD) banner = "HAZARD";
+        else if (bw_game.hit_cause == BW_HIT_BOSS) banner = "BOSS";
+    }
+    if (banner) {
+        for (i = 0u; banner[i] && i < 20u; i++) line[i] = banner[i];
+        draw_win_text(0u, 1u, line);
+        return;
+    }
 
     if (bw_game.boss_spawned && !bw_game.boss_defeated) {
         uint8_t segs;
@@ -688,6 +711,8 @@ static void render_frame(void) {
     else if (bw_game.scene == BW_SCENE_PASSWORD) render_password();
     else if (bw_game.scene == BW_SCENE_GAME_OVER) render_game_over();
     else if (bw_game.scene == BW_SCENE_ENDING) render_ending();
+
+    apply_feedback_palette();
 
     ui_last_scene = bw_game.scene;
     ui_last_choice = bw_game.title_choice;

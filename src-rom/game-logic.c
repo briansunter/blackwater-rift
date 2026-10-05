@@ -628,6 +628,45 @@ void bw_clear_enemy_bullets(void) {
     clear_enemy_bullets();
 }
 
+void bw_push_player(int16_t dx, int16_t dy) {
+    BWPosition *p = pos_of(bw_game.player);
+    int32_t saved_x;
+    int32_t saved_y;
+    if (p == 0 || bw_game.player_dead) return;
+    saved_x = p->x;
+    saved_y = p->y;
+    p->x += dx;
+    p->y += dy;
+    /* A boss shove that plants the Wisp in a wall or a spike is a soft-lock
+     * wearing a death animation. Refuse the step instead. */
+    if (player_overlaps_tile_kind(p, 0u) || player_overlaps_tile_kind(p, 1u)) {
+        p->x = saved_x;
+        p->y = saved_y;
+    }
+}
+
+void bw_rescue_player(void) {
+    BWPosition *p = pos_of(bw_game.player);
+    BWVelocity *v;
+    uint8_t tries;
+    if (p == 0) return;
+    if (!player_overlaps_tile_kind(p, 0u) && !player_overlaps_tile_kind(p, 1u)) return;
+    v = vel_of(bw_game.player);
+    if (v != 0) {
+        v->x = 0;
+        v->y = 0;
+    }
+    for (tries = 0u; tries < 8u; tries++) {
+        int16_t x = (int16_t)(48 + (tries & 3u) * 24);
+        int16_t y = (int16_t)(72 + (tries >> 2) * 40);
+        p->x = BW_FIX(x);
+        p->y = BW_FIX(y);
+        if (!player_overlaps_tile_kind(p, 0u) && !player_overlaps_tile_kind(p, 1u)) return;
+    }
+    p->x = BW_FIX(80);
+    p->y = BW_FIX(100);
+}
+
 static void respawn_player(void) {
     BWPosition *p;
     BWVelocity *v;
@@ -645,9 +684,16 @@ static void respawn_player(void) {
     bw_game.player_dead = 0u;
     bw_game.respawn_timer = 0u;
     clear_enemy_bullets();
+    bw_rescue_player();
 }
 
-static void player_hit(void) {
+static void note_hit(uint8_t cause) {
+    bw_game.hit_cause = cause;
+    bw_game.hit_timer = 36u;
+    bw_game.palette_flash = 8u;
+}
+
+static void player_hit(uint8_t cause) {
     BWPosition *p;
     if (bw_game.invuln_timer || bw_game.player_dead) return;
     /* The stage is won once the boss falls; leftover fire must not turn the
@@ -656,6 +702,7 @@ static void player_hit(void) {
     if (bw_game.shield) {
         bw_game.shield = 0u;
         bw_game.invuln_timer = 90u;
+        note_hit(BW_HIT_BLOCKED);
         set_sfx(BW_SFX_PLAYER_DEATH);
         clear_enemy_bullets();
         return;
@@ -667,6 +714,7 @@ static void player_hit(void) {
     if (p != 0) spawn_explosion((int16_t)(p->x >> BW_FP_SHIFT), (int16_t)(p->y >> BW_FP_SHIFT));
     bw_game.player_dead = 1u;
     bw_game.respawn_timer = 72u;
+    note_hit(cause);
     set_sfx(BW_SFX_PLAYER_DEATH);
     clear_enemy_bullets();
     if (bw_game.lives == 0u) {
@@ -769,6 +817,7 @@ static void detonate_bomb(void) {
         }
     }
     if (bw_game.invuln_timer < 60u) bw_game.invuln_timer = 60u;
+    bw_game.palette_flash = 6u;
     set_sfx(BW_SFX_BOSS_DAMAGE);
 }
 
@@ -840,10 +889,17 @@ static void fire_weapon(uint8_t charged) {
 
 void fire_enemy_shot(int16_t x, int16_t y, int16_t vx, int16_t vy, uint8_t heavy) {
     BWHandle e;
+    uint8_t telegraph;
     e = spawn_object(BW_OBJ_ENEMY_SHOT, heavy ? 1u : 0u, x, y, vx, vy, 1, heavy ? 19u : 18u, heavy ? 6u : 4u, heavy ? 6u : 4u);
     if (!BW_HANDLE_IS_NULL(e)) {
         BWObject *o = obj_of(e);
         o->flags = heavy ? BW_FLAG_HEAVY : BW_FLAG_BLOCKABLE;
+        /* A hollow ring rides the shot until this expires. Touching it early
+         * is safe; the solid diamond is what kills. Ace warns briefly. */
+        telegraph = 6u;
+        if (bw_game.difficulty == BW_DIFFICULTY_CADET) telegraph = 10u;
+        else if (bw_game.difficulty == BW_DIFFICULTY_ACE) telegraph = 3u;
+        o->timer = telegraph;
     }
 }
 
@@ -1104,7 +1160,16 @@ static void update_player(uint8_t mask) {
         p->y = old_y;
         v->y = 0;
     }
-    if (player_overlaps_tile_kind(p, 1u)) player_hit();
+    if (player_overlaps_tile_kind(p, 0u)) {
+        /* Closing terrain (escape walls, a respawn in a brick) must not pin
+         * the Wisp. Drift toward the channel, but never into a hazard. */
+        int32_t saved_x = p->x;
+        int16_t px = (int16_t)(p->x >> BW_FP_SHIFT);
+        if (px < 80) p->x += BW_FIX(1);
+        else if (px > 80) p->x -= BW_FIX(1);
+        if (player_overlaps_tile_kind(p, 1u)) p->x = saved_x;
+    }
+    if (player_overlaps_tile_kind(p, 1u)) player_hit(BW_HIT_HAZARD);
 
     fbit = fire_bit();
     bbit = bomb_bit();
@@ -1176,9 +1241,8 @@ static void update_objects(void) {
                 } else {
                     if (o->type == BW_OBJ_ENEMY_SHOT || o->type == BW_OBJ_PICKUP) {
                         move_downscreen_object(p, v);
-                        if (o->type == BW_OBJ_PICKUP) {
-                            if (p->x < BW_FIX(8) || p->x > BW_FIX(152)) v->x = (int16_t)-v->x;
-                        }
+                        if (o->type == BW_OBJ_ENEMY_SHOT && o->timer) o->timer--;
+                        if (o->type == BW_OBJ_PICKUP && (p->x < BW_FIX(8) || p->x > BW_FIX(152))) v->x = (int16_t)-v->x;
                     } else {
                         p->x += v->x;
                         p->y += v->y;
@@ -1290,9 +1354,19 @@ static void resolve_collisions(void) {
                 if (o->type == BW_OBJ_PICKUP) {
                     collect_pickup(o->subtype);
                     bw_pool_despawn(eh);
+                } else if (o->type == BW_OBJ_ENEMY_SHOT && o->timer) {
+                    /* Hollow ring: the shot is announcing itself, not armed. */
                 } else {
-                    if (o->type == BW_OBJ_ENEMY_SHOT) bw_pool_despawn(eh);
-                    player_hit();
+                    uint8_t cause = BW_HIT_RAM;
+                    if (o->type == BW_OBJ_ENEMY_SHOT) {
+                        cause = BW_HIT_BULLET;
+                        bw_pool_despawn(eh);
+                    } else if (o->type == BW_OBJ_BOSS_PART) {
+                        cause = BW_HIT_BOSS;
+                    } else if (o->type == BW_OBJ_HAZARD) {
+                        cause = BW_HIT_HAZARD;
+                    }
+                    player_hit(cause);
                 }
             }
         }
@@ -1434,6 +1508,8 @@ static uint8_t update_play(uint8_t mask) {
     bw_game.frame++;
     if (edge_pressed(mask, 0x40u)) return BW_SCENE_PAUSE;
     if (bw_game.invuln_timer) bw_game.invuln_timer--;
+    if (bw_game.palette_flash) bw_game.palette_flash--;
+    if (bw_game.hit_timer) bw_game.hit_timer--;
     if (bw_game.respawn_timer) {
         bw_game.respawn_timer--;
         if (bw_game.respawn_timer == 0u && bw_game.lives) respawn_player();
@@ -1480,6 +1556,9 @@ static void init_stage_common(uint8_t stage) {
     bw_game.terrain_patch_full = 0u;
     bw_game.charge_frames = 0u;
     bw_game.charge_pinged = 0u;
+    bw_game.palette_flash = 0u;
+    bw_game.hit_timer = 0u;
+    bw_game.hit_cause = 0u;
     bw_game.fire_cooldown = 0u;
     bw_game.invuln_timer = 120u;
     bw_game.player_dead = 0u;
@@ -1817,10 +1896,11 @@ static void add_sprite_entry(BWSpriteEntry *out, uint8_t *count, uint8_t max_cou
 }
 
 static uint8_t explosion_render_tile(uint16_t timer) {
-    if (timer > 13u) return 22u;
-    if (timer > 8u) return 19u;
-    if (timer > 4u) return 18u;
-    return 16u;
+    /* Dedicated burst frames, not the bullet tiles. Impact first, then fade. */
+    if (timer > 13u) return 39u;
+    if (timer > 8u) return 38u;
+    if (timer > 4u) return 37u;
+    return 36u;
 }
 
 
@@ -1873,7 +1953,11 @@ uint8_t bw_collect_sprites(BWSpriteEntry *out, uint8_t max_count) BW_BANKED {
         } else if (o->type == BW_OBJ_PICKUP && y > 124 && (bw_game.frame & 8u)) {
             continue;
         } else {
-            add_sprite_entry(out, &count, max_count, r->tile, x, y, r->flags);
+            uint8_t tile = r->tile;
+            if (o->type == BW_OBJ_ENEMY_SHOT && o->timer) {
+                add_sprite_entry(out, &count, max_count, 16u, x, y, 0u);
+            }
+            add_sprite_entry(out, &count, max_count, tile, x, y, r->flags);
         }
         }
     }
@@ -1955,16 +2039,26 @@ void bw_format_score_6(char *out_6_chars, uint32_t value) BW_BANKED {
 }
 
 void bw_format_hud(char *out_20_chars) BW_BANKED {
+    static const char weapon_glyph[BW_WEAPON_COUNT] = { 'N', 'F', 'D', 'M', 'S' };
+    uint8_t mult;
     if (out_20_chars == 0) return;
     memset(out_20_chars, ' ', 20u);
     out_20_chars[0] = 'L';
     out_20_chars[1] = (char)('0' + (bw_game.lives > BW_MAX_LIVES ? BW_MAX_LIVES : bw_game.lives));
-    out_20_chars[3] = 'P';
+    out_20_chars[3] = weapon_glyph[bw_game.weapon % BW_WEAPON_COUNT];
     out_20_chars[4] = (char)('0' + bw_game.weapon_power);
     out_20_chars[6] = 'B';
     out_20_chars[7] = (char)('0' + (bw_game.bombs > 9u ? 9u : bw_game.bombs));
     out_20_chars[9] = 'V';
     out_20_chars[10] = (char)('0' + bw_game.speed_level);
+    mult = 1u;
+    if (bw_game.chain_count >= 10u) mult = 4u;
+    else if (bw_game.chain_count >= 6u) mult = 3u;
+    else if (bw_game.chain_count >= 3u) mult = 2u;
+    if (mult > 1u) {
+        out_20_chars[12] = 'x';
+        out_20_chars[13] = (char)('0' + mult);
+    }
     bw_format_score_6(&out_20_chars[14], bw_game.score);
 }
 

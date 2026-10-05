@@ -34,8 +34,7 @@ static void update_boss_lockjaw(BWObject *o, BWVelocity *v, int16_t x, int16_t y
     uint8_t gate;
     (void)v; (void)phase_changed;
     if (bw_game.boss_phase == 2u) {
-        BWPosition *pp = pos_of(bw_game.player);
-        if (pp != 0 && (int16_t)(pp->y >> BW_FP_SHIFT) > BW_PLAYER_MIN_Y) pp->y -= BW_FIX(1) / 2;
+        bw_push_player(0, (int16_t)(-(BW_FIX(1) / 2)));
         return;
     }
     gate = (uint8_t)(bw_game.boss_phase ? 31u : 55u);
@@ -83,7 +82,10 @@ static void update_boss_storm_wraith(BWObject *o, BWVelocity *v, int16_t x, int1
 }
 
 static void update_boss_blackwater_core(BWObject *o, BWVelocity *v, int16_t x, int16_t y, uint8_t phase_changed) {
-    if (phase_changed && bw_game.boss_phase == 2u) v->x = BW_FIX(2);
+    if (phase_changed && bw_game.boss_phase == 2u) {
+        v->x = BW_FIX(2);
+        bw_rescue_player();
+    }
     if (bw_game.boss_phase == 0u) {
         if ((o->timer & 47u) == 0u) {
             fire_enemy_shot((int16_t)(x - 18), (int16_t)(y + 10), 0, difficulty_bullet_speed(), 0u);

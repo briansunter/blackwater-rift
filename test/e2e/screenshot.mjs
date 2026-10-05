@@ -49,7 +49,7 @@ function write16(off, v) { write(off, v & 0xff); write(off + 1, (v >> 8) & 0xff)
 
 let booted = false;
 for (let i = 0; i < frames; i++) {
-  if (!booted && read(36) > 0) {
+  if (!booted && read(OFF.splashTimer) > 0) {
     /* Hand-warp into the play scene once main() has initialized (splash
      * timer is running). */
     booted = true;
@@ -59,7 +59,9 @@ for (let i = 0; i < frames; i++) {
     write(OFF.lives, 5);
     write(OFF.weapon, 0);
     write(OFF.weaponPower, 3);
-    if (scenario === "play" || scenario === "open") {
+    if (scenario === "live") {
+      /* Fall through the real boot: splash, then start the mission. */
+    } else if (scenario === "play" || scenario === "open") {
       write(OFF.scene, 3); write(OFF.stage, 1); write16(OFF.stageTimer, 600); write16(OFF.nextWave, 600); write16(OFF.scrollY, 936); write(OFF.midbossSpawned, 1);
     } else if (scenario === "boss") {
       write(OFF.scene, 3); write(OFF.stage, 3); write16(OFF.stageTimer, 1219); write16(OFF.nextWave, 1300); write16(OFF.scrollY, 480); write(OFF.midbossSpawned, 1);
@@ -69,10 +71,19 @@ for (let i = 0; i < frames; i++) {
       write(OFF.scene, 3); write(OFF.stage, 1); write16(OFF.stageTimer, 600); write16(OFF.nextWave, 600); write16(OFF.scrollY, 936); write(OFF.midbossSpawned, 1);
     }
   }
-  gameboy.input.isPressingA = (i % 8) < 2;
-  gameboy.input.isPressingRight = (Math.floor(i / 60) % 2) === 0;
-  gameboy.input.isPressingLeft = !gameboy.input.isPressingRight;
-  gameboy.input.isPressingDown = true;
+  if (scenario === "live") {
+    if (read(OFF.scene) === 0 && i > 30) gameboy.input.isPressingStart = true;
+    else if (read(OFF.scene) === 1) gameboy.input.isPressingStart = (i % 8) < 3;
+    else gameboy.input.isPressingStart = false;
+    gameboy.input.isPressingA = read(OFF.scene) === 3 && (i % 8) < 2;
+    gameboy.input.isPressingRight = (Math.floor(i / 40) % 2) === 0;
+    gameboy.input.isPressingLeft = !gameboy.input.isPressingRight;
+  } else {
+    gameboy.input.isPressingA = (i % 8) < 2;
+    gameboy.input.isPressingRight = (Math.floor(i / 60) % 2) === 0;
+    gameboy.input.isPressingLeft = !gameboy.input.isPressingRight;
+    gameboy.input.isPressingDown = true;
+  }
   if (scenario === "escape" && booted && read(OFF.bossSpawned)) write16(OFF.bossHp, 1);
   if (scenario === "pause" && booted && i === frames - 40) gameboy.input.isPressingStart = true;
   else if (scenario === "pause" && booted && i === frames - 30) gameboy.input.isPressingStart = false;

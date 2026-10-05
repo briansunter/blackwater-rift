@@ -89,7 +89,9 @@ On the web shell, **X = A/fire, Z = B/bomb, Enter = Start, Space = Select**, arr
 
 ![Stage 1: Sunken Docks opening](docs/screenshots/01-sunken-docks.png)
 
-The Wisp is a 16×16 sprite with an 8×8 collision box — the small hitbox is what makes the game feel fair on a 160×144 screen. It dies in one hit (unless a Shield Cell is equipped). On death you drop one weapon-power level, lose one speed level (floor 0), respawn near the bottom of the screen, and most small bullets are cleared.
+The Wisp dies in one hit (unless a Shield Cell is equipped). On death you drop one weapon-power level, lose one speed level (floor 0), respawn near the bottom of the screen, and most small bullets are cleared. If terrain has closed over the respawn point, the ship is shoved into the open channel instead of being pinned.
+
+The Wisp is drawn as a black body with light wings. **The black body is the hitbox** — the wings do not take damage, so you can shave past bullets that look like they touched the craft. Enemy shots announce themselves as a hollow ring, then harden into a solid diamond; only the diamond kills. Spikes and black pools on the ground are the terrain that kills. When something does connect, the screen inverts and the HUD names it (`BULLET`, `HAZARD`, `RAMMED`, `BOSS`, or `BLOCKED` if a Shield Cell ate the hit).
 
 Speed pickups raise movement speed from 0 (precise) to 3 (very fast, rare).
 
@@ -97,7 +99,7 @@ Speed pickups raise movement speed from 0 (precise) to 3 (very fast, rare).
 
 Tapping **B** detonates a **screen-clearing bomb**: every enemy bullet is wiped from the field, every live enemy and boss part takes 4 damage, a five-point explosion cluster blooms around the Wisp, and you get one second of invulnerability to escape the resulting chaos. It is the "I'm about to die" button.
 
-Bombs are a consumable resource. You start each run with **3**, the count is capped at **9**, and **Bomb Capsules** dropped by destroyed enemies refill the stock. The current count is shown in the HUD as `B#` (so a fresh run reads `L3 P1 B3 V1` — three lives, weapon power 1, three bombs, speed 1).
+Bombs are a consumable resource. You start each run with **3**, the count is capped at **9**, and **Bomb Capsules** dropped by destroyed enemies refill the stock. The current count is shown in the HUD as `B#`. A fresh run reads `L3 N1 B3 V1` — three lives, Needle Cannon at power 1, three bombs, speed 1. The letter is the equipped weapon (`N` `F` `D` `M` `S`), and a chain of three or more kills adds `x2` / `x3` / `x4` beside the score.
 
 Use them sparingly: bombs that save you against a single bullet wave aren't there for the boss.
 

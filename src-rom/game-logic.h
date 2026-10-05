@@ -27,6 +27,11 @@
 #define BW_CHARGE_FULL 90u
 #define BW_TERRAIN_PATCH_MAX 12u
 #define BW_TERRAIN_PATCH_FULL 0xffu
+#define BW_HIT_BULLET 1u
+#define BW_HIT_RAM 2u
+#define BW_HIT_HAZARD 3u
+#define BW_HIT_BOSS 4u
+#define BW_HIT_BLOCKED 5u
 #define BW_FIX(v) ((int32_t)(v) * (1L << BW_FP_SHIFT))
 
 typedef struct BWInput {
@@ -218,6 +223,9 @@ typedef struct BWGame {
     uint8_t splash_timer;
     uint8_t last_sfx;
     uint8_t boss_warning_played;
+    uint8_t palette_flash;
+    uint8_t hit_cause;
+    uint8_t hit_timer;
     uint8_t medal_spawned;
     uint8_t midboss_spawned;
     uint8_t password_mode;

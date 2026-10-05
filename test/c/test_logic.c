@@ -813,7 +813,7 @@ static void test_controls_weapons_bomb_and_hud(void) {
     bw_format_hud(hud);
     hud[20] = 0;
     assert(strstr(hud, "L3") != 0);
-    assert(strstr(hud, "P1") != 0);
+    assert(strstr(hud, "N1") != 0);
     assert(hud[6] == 'B');
     assert(hud[7] == (char)('0' + bw_game.bombs));
     puts("PASS controls weapons bomb hud");
@@ -960,10 +960,10 @@ static void test_player_death_spawns_explosion_and_respawns(void) {
     assert(bw_game.respawn_timer > 0u);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) == 0u);
     assert(bw_count_objects(BW_OBJ_EXPLOSION) > 0u);
-    assert(sprite_has_tile(22u));
+    assert(sprite_has_tile(39u));
 
     run_safe_frames(12u);
-    assert(sprite_has_tile(19u) || sprite_has_tile(18u));
+    assert(sprite_has_tile(38u) || sprite_has_tile(37u));
 
     run_safe_frames(160u);
     assert(bw_game.player_dead == 0u);
@@ -2355,6 +2355,54 @@ static void test_terrain_patches_mark_opened_cells(void) {
     puts("PASS terrain patches mark opened cells");
 }
 
+static void test_enemy_shot_warns_before_it_kills(void) {
+    uint8_t i;
+
+    bw_init();
+    bw_game.scene = bw_start_stage(0u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.boss_spawned = 1u;
+    bw_game.scroll_y = 0u;
+    bw_game.invuln_timer = 0u;
+    bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 80, 80);
+    bw_test_spawn_enemy_shot(80, 80, 0u);
+
+    world_tick();
+    assert(bw_game.player_dead == 0u);
+    assert(sprite_has_tile(16u));
+    assert(sprite_has_tile(18u));
+
+    for (i = 0u; i < 8u && !bw_game.player_dead; i++) {
+        bw_game.invuln_timer = 0u;
+        bw_test_set_object_position(BW_OBJ_ENEMY_SHOT, 0u, 80, 80);
+        world_tick();
+    }
+    assert(bw_game.player_dead == 1u);
+    assert(bw_game.hit_cause == BW_HIT_BULLET);
+    assert(bw_game.hit_timer > 0u);
+    assert(bw_game.palette_flash > 0u);
+    puts("PASS enemy shot warns before it kills");
+}
+
+static void test_closing_walls_do_not_pin_a_still_ship(void) {
+    uint8_t i;
+
+    bw_init();
+    bw_game.scene = bw_start_stage(5u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.boss_spawned = 1u;
+    bw_game.boss_phase = 2u;
+    bw_game.invuln_timer = 255u;
+    bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 12, 100);
+
+    for (i = 0u; i < 80u; i++) {
+        bw_game.invuln_timer = 255u;
+        tick_empty();
+    }
+    assert(bw_player_x_px() >= 36u);
+    puts("PASS closing walls do not pin a still ship");
+}
+
 int main(void) {
     test_static_content();
     test_start_modes_and_terrain();
@@ -2419,6 +2467,8 @@ int main(void) {
     test_blackwater_core_phase_two_takes_damage();
     test_player_escapes_terrain_that_closes_in();
     test_terrain_patches_mark_opened_cells();
+    test_enemy_shot_warns_before_it_kills();
+    test_closing_walls_do_not_pin_a_still_ship();
     puts("All C tests passed.");
     return 0;
 }
