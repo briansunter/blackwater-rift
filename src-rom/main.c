@@ -48,10 +48,10 @@ static uint8_t bg_map[BW_SCREEN_TILES_W * PLAY_BG_TILES_H];
 static BWSpriteEntry sprite_entries[BW_MAX_RENDER_SPRITES];
 static uint8_t play_bg_stage = 0xffu;
 static uint8_t play_bg_full = 1u;
+static uint8_t play_bg_escape;
+static uint8_t vent_active;
 static uint8_t play_bg_boss = 0xffu;
 static uint8_t play_bg_scroll_tile = 0xffu;
-static uint8_t play_pause_overlay = 0u;
-static uint8_t play_pause_overlay_row = 0u;
 static uint8_t play_patch_x[BW_TERRAIN_PATCH_MAX];
 static uint8_t play_patch_row[BW_TERRAIN_PATCH_MAX];
 static uint8_t play_last_sprite_count = 0u;
@@ -126,19 +126,13 @@ static const int8_t bw_bob_table[16] = {
 static void place_ship_sprite(uint8_t sx, uint8_t sy) {
     set_sprite_tile(0u, (uint8_t)(SPRITE_BASE + 1u));
     set_sprite_tile(1u, (uint8_t)(SPRITE_BASE + 2u));
-    set_sprite_tile(2u, (uint8_t)(SPRITE_BASE + 3u));
-    set_sprite_tile(3u, (uint8_t)(SPRITE_BASE + 4u));
     set_sprite_prop(0u, 0u);
     set_sprite_prop(1u, 0u);
-    set_sprite_prop(2u, 0u);
-    set_sprite_prop(3u, 0u);
     move_sprite(0u, sx, sy);
-    move_sprite(1u, (uint8_t)(sx + 8u), sy);
-    move_sprite(2u, sx, (uint8_t)(sy + 8u));
-    move_sprite(3u, (uint8_t)(sx + 8u), (uint8_t)(sy + 8u));
+    move_sprite(1u, sx, (uint8_t)(sy + 8u));
 }
 
-static void copy_tiles_from_bank2(const uint8_t *source, uint8_t loaded, uint8_t chunk) {
+static void copy_asset_tiles(const uint8_t *source, uint8_t loaded, uint8_t chunk) __critical {
     uint8_t i;
     uint8_t total;
     uint16_t source_offset;
@@ -156,7 +150,7 @@ static void load_tile_block(uint8_t dest, uint8_t count, const uint8_t *source, 
     while (loaded < count) {
         chunk = (uint8_t)(count - loaded);
         if (chunk > TILE_LOAD_CHUNK) chunk = TILE_LOAD_CHUNK;
-        copy_tiles_from_bank2(source, loaded, chunk);
+        copy_asset_tiles(source, loaded, chunk);
         if (sprite_tileset) set_sprite_data((uint8_t)(dest + loaded), chunk, tile_load_buffer);
         else set_bkg_data((uint8_t)(dest + loaded), chunk, tile_load_buffer);
         loaded = (uint8_t)(loaded + chunk);
@@ -177,7 +171,6 @@ static void clear_screen(uint8_t tile) {
     for (i = 0u; i < (uint16_t)(BW_SCREEN_TILES_W * BW_SCREEN_TILES_H); i++) bg_map[i] = tile;
     set_bkg_tiles(0, 0, BW_SCREEN_TILES_W, BW_SCREEN_TILES_H, bg_map);
     play_bg_full = 1u;
-    play_pause_overlay = 0u;
 }
 
 static uint8_t text_to_tiles(uint8_t x, const char *text) {
@@ -220,7 +213,9 @@ static void draw_score_6(uint8_t x, uint8_t y) {
     draw_text(x, y, buf);
 }
 
-static void draw_hud_detail(void) {
+enum HudMessage { HUD_GRAZE = BW_HIT_BLOCKED + 1u, HUD_BOSS_INBOUND, HUD_PAUSED };
+
+static void draw_hud_detail(uint8_t message) {
     char line[21];
     uint8_t i;
     uint8_t cursor;
@@ -228,14 +223,10 @@ static void draw_hud_detail(void) {
     memset(line, ' ', 20u);
     line[20] = 0;
 
-    banner = 0;
-    if (bw_game.hit_timer) {
-        if (bw_game.hit_cause == BW_HIT_BLOCKED) banner = "BLOCKED";
-        else if (bw_game.hit_cause == BW_HIT_BULLET) banner = "BULLET";
-        else if (bw_game.hit_cause == BW_HIT_RAM) banner = "RAMMED";
-        else if (bw_game.hit_cause == BW_HIT_HAZARD) banner = "HAZARD";
-        else if (bw_game.hit_cause == BW_HIT_BOSS) banner = "BOSS";
-    }
+    static const char *const banners[] = {
+        0, "BULLET", "RAMMED", "HAZARD", "BOSS", "BLOCKED", "GRAZE  50", "BOSS INBOUND", "PAUSED  START RESUME"
+    };
+    banner = banners[message];
     if (banner) {
         for (i = 0u; banner[i] && i < 20u; i++) line[i] = banner[i];
         draw_win_text(0u, 1u, line);
@@ -247,8 +238,8 @@ static void draw_hud_detail(void) {
         line[0] = 'B'; line[1] = 'O'; line[2] = 'S'; line[3] = 'S';
         segs = bw_boss_health_segments();
         for (i = 0u; i < 8u; i++) line[5u + i] = (i < segs) ? 'X' : '-';
-        line[15] = 'S';
-        line[16] = (char)('1' + bw_game.stage);
+        if (bw_game.graze_timer) memcpy(line + 15u, "GRAZE", 5u);
+        else { line[15] = 'S'; line[16] = (char)('1' + bw_game.stage); }
         draw_win_text(0u, 1u, line);
         return;
     }
@@ -345,7 +336,7 @@ static void render_splash(void) {
     place_ship_sprite(
         (uint8_t)(76u + DEVICE_SPRITE_PX_OFFSET_X),
         (uint8_t)(116u + bob + DEVICE_SPRITE_PX_OFFSET_Y));
-    for (i = 4u; i < 40u; i++) hide_sprite(i);
+    for (i = 2u; i < 40u; i++) hide_sprite(i);
 
     splash_tick++;
 }
@@ -408,15 +399,15 @@ static void render_title(void) {
     fire_phase = (uint8_t)(title_tick % 90u);
     if (fire_phase < 30u) {
         uint8_t by = (uint8_t)(ship_y - 4u - fire_phase);
-        set_sprite_tile(4u, (uint8_t)(SPRITE_BASE + 12u));
-        set_sprite_prop(4u, 0u);
-        move_sprite(4u,
+        set_sprite_tile(2u, (uint8_t)(SPRITE_BASE + 12u));
+        set_sprite_prop(2u, 0u);
+        move_sprite(2u,
             (uint8_t)(ship_x + 4u + DEVICE_SPRITE_PX_OFFSET_X),
             (uint8_t)(by + DEVICE_SPRITE_PX_OFFSET_Y));
     } else {
-        hide_sprite(4u);
+        hide_sprite(2u);
     }
-    for (i = 5u; i < 40u; i++) hide_sprite(i);
+    for (i = 3u; i < 40u; i++) hide_sprite(i);
 
     title_tick++;
 }
@@ -436,7 +427,7 @@ static void render_options(void) {
 
 static void render_stage_select(void) {
     clear_screen(BW_TILE_EMPTY);
-    draw_center(3u, "P");
+    draw_center(3u, "PRACTICE");
     draw_stage_label(6u, bw_game.selected_stage);
     draw_center(8u, ui_stage_names[bw_game.selected_stage]);
 }
@@ -469,24 +460,26 @@ static void render_intro(void) {
         if (reveal >= 2u) draw_center(8u,  "CITIES SANK");
         if (reveal >= 3u) draw_center(9u,  "MACHINES WAKE");
         if (reveal >= 4u) draw_center(11u, "PILOT THE WISP");
-        if (reveal >= 5u) draw_center(13u, "BREAK THE RIFT");
+        if (reveal >= 5u) {
+            draw_center(13u, "BREAK THE RIFT");
+            draw_center(15u, "GRAZE FOR SCORE");
+        }
     }
 }
 
 /* Builds one BG map row and writes it, applying the boss body overlay when
  * the row is one of the two screen-fixed body rows. */
-static void paint_play_row(uint8_t map_row, uint16_t world_row, uint8_t scroll_tile, uint8_t boss_state) {
+static void paint_play_row(uint8_t scroll_tile, uint8_t screen_row, uint8_t boss_state) {
+    uint8_t map_row = (uint8_t)((scroll_tile + screen_row) & 31u);
     uint8_t *row_buf = &bg_map[BW_HUD_TILES_H * BW_SCREEN_TILES_W];
-    uint8_t body_offset;
-    bw_build_bg_row(row_buf, world_row);
+    bw_build_bg_row(row_buf, (uint16_t)(scroll_tile + screen_row - BW_HUD_TILES_H));
     if (boss_state) {
-        body_offset = (uint8_t)(map_row - scroll_tile);
-        if (body_offset == 3u) {
+        if (screen_row == 3u) {
             row_buf[8] = BW_TILE_BOSS_BODY;
             row_buf[9] = BW_TILE_BOSS_BODY;
             row_buf[10] = BW_TILE_BOSS_BODY;
             row_buf[11] = BW_TILE_BOSS_BODY;
-        } else if (body_offset == 4u) {
+        } else if (screen_row == 4u) {
             row_buf[9] = BW_TILE_BOSS_BODY;
             row_buf[10] = BW_TILE_BOSS_BODY;
         }
@@ -508,16 +501,38 @@ static void render_play(void) {
     uint8_t i;
     uint8_t boss_state;
     uint8_t boss_changed;
+    uint8_t show_body;
+    uint8_t escape = (uint8_t)(bw_game.stage == BW_BOSS_BLACKWATER_CORE && bw_game.boss_phase == 2u);
     uint8_t scroll_tile;
     uint8_t patch_count;
+    static uint8_t last_weapon, last_stock, last_chain, last_message, last_graze;
+    static uint16_t last_hp;
+    uint8_t weapon = (uint8_t)((bw_game.weapon << 4) | bw_game.weapon_power);
+    uint8_t stock = (uint8_t)((bw_game.bombs << 4) | bw_game.speed_level);
+    uint8_t refresh = (uint8_t)(play_bg_full || ui_last_scene != bw_game.scene || play_bg_stage != bw_game.stage);
+    uint8_t message = 0u;
     char hud[21];
     boss_state = (uint8_t)(bw_game.boss_spawned && !bw_game.boss_defeated);
     WY_REG = 0u;
     SCY_REG = (uint8_t)bw_game.scroll_y;
     scroll_tile = (uint8_t)(bw_game.scroll_y >> 3);
     boss_changed = (uint8_t)(play_bg_boss != boss_state);
+    show_body = (uint8_t)(boss_state && !escape);
 
-    if (play_bg_full || play_bg_stage != bw_game.stage) {
+    if (play_bg_stage != bw_game.stage) {
+        const uint8_t *theme = stage_terrain_tiles + (uint16_t)bw_game.stage * 48u;
+        uint8_t floor = (bw_game.stage == 0u || bw_game.stage == 2u) ? BW_TILE_WATER : BW_TILE_GROUND;
+        load_tile_block(floor, 1u, theme, 0u);
+        load_tile_block(BW_TILE_WALL, 2u, theme + 16u, 0u);
+    }
+    if (bw_game.stage == BW_BOSS_CINDER_TREAD) {
+        uint8_t active = bw_game.stage_timer & 32u;
+        if (active != vent_active || play_bg_stage != bw_game.stage) {
+            load_tile_block(BW_TILE_VENT_WARN, 1u, active ? active_vent_tile : bg_tiles + BW_TILE_VENT_WARN * 16u, 0u);
+            vent_active = active;
+        }
+    }
+    if (play_bg_full || play_bg_stage != bw_game.stage || play_bg_escape != escape) {
         rebuild_play_background(scroll_tile);
         play_bg_full = 0u;
         bw_take_terrain_patches(play_patch_x, play_patch_row, BW_TERRAIN_PATCH_MAX); /* covered by the rebuild */
@@ -531,8 +546,7 @@ static void render_play(void) {
                 if (scroll_delta == 1u || scroll_delta == 0xffu) {
                     /* Exactly one map row scrolled into view: patch it. */
                     uint8_t row_index = (scroll_delta == 1u) ? BW_HUD_TILES_H : (uint8_t)(PLAY_BG_TILES_H - 1u);
-                    uint8_t map_row = (uint8_t)((scroll_tile + row_index) & 31u);
-                    paint_play_row(map_row, (uint16_t)(scroll_tile + row_index - BW_HUD_TILES_H), scroll_tile, boss_state);
+                    paint_play_row(scroll_tile, row_index, show_body);
                     play_bg_scroll_tile = scroll_tile;
                 } else {
                     /* Big jump (continue warp): rebuild everything. */
@@ -544,37 +558,42 @@ static void render_play(void) {
                  * appears or dies: repaint those instead of the map. */
                 uint8_t row;
                 for (row = 3u; row <= 4u; row++) {
-                    uint8_t map_row = (uint8_t)((scroll_tile + row) & 31u);
-                    paint_play_row(map_row, (uint16_t)(scroll_tile + row - BW_HUD_TILES_H), scroll_tile, boss_state);
+                    paint_play_row(scroll_tile, row, show_body);
                 }
             }
             for (i = 0u; i < patch_count; i++) {
-                uint8_t offset = (uint8_t)(play_patch_row[i] - scroll_tile);
+                uint8_t offset = (uint8_t)((play_patch_row[i] - scroll_tile) & 31u);
                 if (offset >= BW_HUD_TILES_H && offset < (uint8_t)PLAY_BG_TILES_H) {
-                    paint_play_row(play_patch_row[i], (uint16_t)(scroll_tile + offset - BW_HUD_TILES_H), scroll_tile, boss_state);
+                    paint_play_row(scroll_tile, offset, show_body);
                 }
             }
         }
     }
 
-    if (play_pause_overlay && bw_game.scene == BW_SCENE_PLAY) {
-        /* Repair the single "P" tile the pause overlay wrote onto the BG. */
-        uint8_t offset = (uint8_t)(play_pause_overlay_row - scroll_tile);
-        uint8_t tile;
-        uint8_t *row_buf = &bg_map[BW_HUD_TILES_H * BW_SCREEN_TILES_W];
-        bw_build_bg_row(row_buf, (uint16_t)(scroll_tile + offset - BW_HUD_TILES_H));
-        tile = row_buf[9];
-        set_bkg_tiles(9u, play_pause_overlay_row, 1u, 1u, &tile);
-        play_pause_overlay = 0u;
-    }
-
     play_bg_stage = bw_game.stage;
     play_bg_boss = boss_state;
+    play_bg_escape = escape;
 
-    bw_format_hud(hud);
-    hud[20] = 0;
-    draw_win_text(0u, 0u, hud);
-    draw_hud_detail();
+    if (refresh || ui_last_score != bw_game.score || ui_last_lives != bw_game.lives ||
+        weapon != last_weapon || stock != last_stock || last_chain != bw_game.chain_count) {
+        bw_format_hud(hud);
+        hud[20] = 0;
+        draw_win_text(0u, 0u, hud);
+        last_weapon = weapon;
+        last_stock = stock;
+        last_chain = bw_game.chain_count;
+    }
+    if (bw_game.scene == BW_SCENE_PAUSE) message = HUD_PAUSED;
+    else if (bw_game.hit_timer) message = bw_game.hit_cause;
+    else if (!boss_state && bw_game.graze_timer) message = HUD_GRAZE;
+    else if (!bw_game.boss_spawned && bw_game.boss_warning_played) message = HUD_BOSS_INBOUND;
+    if (refresh || boss_changed || message != last_message || bw_game.boss_hp != last_hp ||
+        last_graze != (bw_game.graze_timer != 0u)) {
+        draw_hud_detail(message);
+        last_message = message;
+        last_hp = bw_game.boss_hp;
+        last_graze = (bw_game.graze_timer != 0u);
+    }
     count = bw_collect_sprites(sprite_entries, BW_MAX_RENDER_SPRITES);
     for (i = 0u; i < count; i++) {
         set_sprite_tile(i, (uint8_t)(SPRITE_BASE + sprite_entries[i].tile));
@@ -585,20 +604,11 @@ static void render_play(void) {
     play_last_sprite_count = count;
 }
 
-static void render_pause(void) {
-    uint8_t scroll_tile;
-    render_play();
-    /* The pause mark is drawn on the BG map row that is at screen row 7 for
-     * the current scroll; a fixed map row would scroll off screen. */
-    scroll_tile = (uint8_t)(bw_game.scroll_y >> 3);
-    play_pause_overlay_row = (uint8_t)((scroll_tile + 7u) & 31u);
-    draw_text(9u, play_pause_overlay_row, "P");
-    play_pause_overlay = 1u;
-}
-
 static void render_stage_clear(void) {
     clear_screen(BW_TILE_EMPTY);
-    draw_center(5u, "N");
+    draw_wave_row(2u);
+    draw_center(5u, "STAGE CLEAR");
+    draw_center(12u, "SECTOR SECURED");
     draw_score_6(7u, 9u);
 }
 
@@ -705,8 +715,7 @@ static void render_frame(void) {
     else if (bw_game.scene == BW_SCENE_OPTIONS) render_options();
     else if (bw_game.scene == BW_SCENE_STAGE_SELECT) render_stage_select();
     else if (bw_game.scene == BW_SCENE_STAGE_INTRO) render_intro();
-    else if (bw_game.scene == BW_SCENE_PLAY) render_play();
-    else if (bw_game.scene == BW_SCENE_PAUSE) render_pause();
+    else if (!ui_scene) render_play();
     else if (bw_game.scene == BW_SCENE_STAGE_CLEAR) render_stage_clear();
     else if (bw_game.scene == BW_SCENE_PASSWORD) render_password();
     else if (bw_game.scene == BW_SCENE_GAME_OVER) render_game_over();
@@ -851,9 +860,11 @@ static void update_music(void) {
             return;
         }
         index = (uint8_t)(step & 7u);
-        SWITCH_ROM(3u);
-        note = music_notes[(uint8_t)(track - 1u)][index];
-        SWITCH_ROM(1u);
+        __critical {
+            SWITCH_ROM(3u);
+            note = music_notes[(uint8_t)(track - 1u)][index];
+            SWITCH_ROM(1u);
+        }
         if (note != 0u) {
             uint8_t env;
             if (track >= 8u) env = (uint8_t)AUDENV_VOL(3);

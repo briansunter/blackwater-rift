@@ -1,7 +1,7 @@
 // Cycle profiler: instruction-steps the real ROM and reports how many CPU
 // cycles the game's main loop burns per frame, plus a few named functions.
 // Frame budget on Game Boy is 70224 cycles. Scenarios warp WRAM directly so
-// there is no need to drive the menus.
+// the same initialized ship can be sampled in each scenario.
 //
 //   make debug-rom
 //   PROFILE_SCENARIO=play|boss|escape|full node test/e2e/profile.mjs
@@ -74,6 +74,7 @@ function warp() {
 }
 
 let cycles = 0;
+let bootCycles = 0;
 const collect = { count: 0, total: 0, max: 0 };
 let collectReturn = 0;
 let collecting = false;
@@ -97,15 +98,26 @@ let updateSum = 0;
 let updateMax = 0;
 const activeSamples = [];
 
+const cycleLimit = (600 + TARGET * 16) * 70224;
 while (frames < TARGET) {
+  if (cycles > cycleLimit) throw new Error(`ROM stalled before profile frame ${frames} in scene ${read(OFF.scene)}`);
   const pc = cpu.registers.programCounter.value;
 
   if (state === STATE.UPDATE) {
     if (pc === ADDR.bwUpdate) {
-      if (!warped) { warp(); warped = true; }
+      if (!warped) {
+        // Start through the menu so stage initialization allocates the Wisp.
+        // Changing only the scene at boot profiles a world with no player.
+        gameboy.input.isPressingStart = read(OFF.scene) === 1;
+        if (read(OFF.scene) === 2) {
+          bootCycles = cycles;
+          warp();
+          warped = true;
+        }
+      }
       updateReturn = readWordAt(cpu.registers.stackPointer.value);
       segmentStart = cycles;
-      state = STATE.UPDATE_EXIT;
+      if (warped) state = STATE.UPDATE_EXIT;
     }
   } else if (state === STATE.UPDATE_EXIT) {
     if (pc === updateReturn) {
@@ -124,6 +136,9 @@ while (frames < TARGET) {
     }
   } else if (state === STATE.RENDER) {
     if (pc === ADDR.bwUpdate) {
+      gameboy.input.isPressingA = (frames % 12) < 2;
+      gameboy.input.isPressingRight = Math.floor(frames / 36) % 2 === 0;
+      gameboy.input.isPressingLeft = !gameboy.input.isPressingRight;
       if (SCENARIO === "escape" && read(OFF.bossSpawned)) write16(OFF.bossHp, 1);
       const active = updateCycles + (cycles - segmentStart);
       if (frames >= WARMUP) {
@@ -183,6 +198,7 @@ console.log(`bw_collect_sprites: count ${collect.count} avg ${collect.count ? Ma
 for (const stat of buildStats) {
   console.log(`build fn @0x${stat.addr.toString(16)}: count ${stat.count} avg ${stat.count ? Math.round(stat.total / stat.count) : 0} max ${stat.max}`);
 }
-const fps = frames / (cycles / 4194304);
-console.log(`wall-equivalent: ${fps.toFixed(1)} fps (${Math.round(cycles / frames)} cycles per loop iteration)`);
+const measuredCycles = cycles - bootCycles;
+const fps = frames / (measuredCycles / 4194304);
+console.log(`wall-equivalent: ${fps.toFixed(1)} fps (${Math.round(measuredCycles / frames)} cycles per loop iteration)`);
 process.exit(0);

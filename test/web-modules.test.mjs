@@ -208,6 +208,13 @@ test("directional pad supports press-and-slide control", () => {
   events.get("pointermove")({ clientX: 60, clientY: 115, preventDefault() {} });
   assert.equal(input.isPressingRight, false);
   assert.equal(input.isPressingDown, true);
+  events.get("pointermove")({ clientX: 105, clientY: 115, preventDefault() {} });
+  assert.equal(input.isPressingDown, true);
+  assert.equal(input.isPressingRight, true);
+  events.get("pointermove")({ clientX: 60, clientY: 70, preventDefault() {} });
+  assert.equal(input.isPressingDown, false);
+  assert.equal(input.isPressingRight, false);
+  events.get("pointermove")({ clientX: 60, clientY: 115, preventDefault() {} });
   events.get("pointerup")({ clientX: 60, clientY: 115, preventDefault() {} });
   assert.equal(input.isPressingDown, false);
   unbind();

@@ -5,6 +5,7 @@ site-dist/
 .DS_Store
 .tools/
 a.ihx
+dist/*.ihx
 a.lk
 a.map
 a.noi

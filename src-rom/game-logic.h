@@ -213,6 +213,7 @@ typedef struct BWGame {
     uint8_t player_dead;
     uint8_t chain_count;
     uint8_t chain_timer;
+    uint8_t graze_timer;
     uint8_t boss_spawned;
     uint8_t boss_defeated;
     uint8_t boss_phase;

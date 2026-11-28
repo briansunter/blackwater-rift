@@ -142,6 +142,12 @@ static uint8_t sprite_y_of_tile(uint8_t tile) {
     return 255u;
 }
 
+/* Motion tests follow a projectile through both its warning and armed art. */
+static uint8_t bullet_tile(uint8_t live_tile) {
+    if (sprite_has_tile(live_tile)) return live_tile;
+    return live_tile == 19u ? 23u : 16u;
+}
+
 static uint8_t sprite_flags_of_tile(uint8_t tile) {
     BWSpriteEntry sprites[BW_MAX_RENDER_SPRITES];
     uint8_t count;
@@ -586,12 +592,12 @@ static uint8_t enemy_bullet_two_frame_step(uint8_t difficulty) {
 
     for (i = 0u; i < 160u && bw_count_objects(BW_OBJ_ENEMY_SHOT) == 0u; i++) run_safe_frames(1u);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) > 0u);
-    y0 = sprite_y_of_tile(18u);
+    y0 = sprite_y_of_tile(bullet_tile(18u));
     assert(y0 != 255u);
     /* Sample across two logical ticks so adjacent fixed-point speeds remain
      * distinguishable after render rounding. */
     run_safe_frames(4u);
-    y1 = sprite_y_of_tile(18u);
+    y1 = sprite_y_of_tile(bullet_tile(18u));
     assert(y1 != 255u);
     assert(y1 > y0);
     return (uint8_t)(y1 - y0);
@@ -1297,11 +1303,11 @@ static void test_signal_wasp_fires_diagonal_shot(void) {
     bw_test_spawn_enemy(BW_ENEMY_SIGNAL_WASP, 80, 40);
     for (i = 0u; i < 16u && bw_count_objects(BW_OBJ_ENEMY_SHOT) == 0u; i++) tick_empty();
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) > 0u);
-    x0 = sprite_x_of_tile(18u);
-    y0 = sprite_y_of_tile(18u);
+    x0 = sprite_x_of_tile(bullet_tile(18u));
+    y0 = sprite_y_of_tile(bullet_tile(18u));
     world_tick();
-    x1 = sprite_x_of_tile(18u);
-    y1 = sprite_y_of_tile(18u);
+    x1 = sprite_x_of_tile(bullet_tile(18u));
+    y1 = sprite_y_of_tile(bullet_tile(18u));
     assert(x0 != 255u && y0 != 255u && x1 != 255u && y1 != 255u);
     assert(x1 != x0);
     assert(y1 > y0);
@@ -1335,11 +1341,11 @@ static void test_reef_turret_aims_at_player(void) {
     bw_test_spawn_enemy(BW_ENEMY_REEF_TURRET, 80, 24);
     run_frames(100u);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) == 1u);
-    x0 = sprite_x_of_tile(18u);
-    y0 = sprite_y_of_tile(18u);
+    x0 = sprite_x_of_tile(bullet_tile(18u));
+    y0 = sprite_y_of_tile(bullet_tile(18u));
     world_tick();
-    x1 = sprite_x_of_tile(18u);
-    y1 = sprite_y_of_tile(18u);
+    x1 = sprite_x_of_tile(bullet_tile(18u));
+    y1 = sprite_y_of_tile(bullet_tile(18u));
     assert(x0 != 255u && y0 != 255u && x1 != 255u && y1 != 255u);
     assert(x1 > x0);
     assert(y1 > y0);
@@ -1867,7 +1873,7 @@ static void test_mirror_manta_reflects_non_drill_shots(void) {
         reflected = (uint8_t)(bw_count_objects(BW_OBJ_ENEMY_SHOT) > enemy_shots_before);
     }
     assert(reflected);
-    assert(sprite_has_tile(18u));
+    assert(sprite_has_tile(16u));
     assert(bw_game.boss_hp == hp_before);
 
     /* Center shot hits the eye: any weapon chips through phase 1, so a pilot
@@ -2021,9 +2027,9 @@ static void test_blackwater_core_brain_shields_rotate(void) {
     bw_game.last_input_mask = 0x08u;
     world_tick();
     assert(bw_count_objects_of(BW_OBJ_ENEMY_SHOT, 1u) == 1u);
-    shot_x0 = sprite_x_of_tile(19u);
+    shot_x0 = sprite_x_of_tile(bullet_tile(19u));
     run_safe_frames(2u);
-    shot_x1 = sprite_x_of_tile(19u);
+    shot_x1 = sprite_x_of_tile(bullet_tile(19u));
     assert(shot_x1 < shot_x0);
 
     bw_init();
@@ -2039,9 +2045,9 @@ static void test_blackwater_core_brain_shields_rotate(void) {
     bw_game.last_input_mask = 0x04u;
     world_tick();
     assert(bw_count_objects_of(BW_OBJ_ENEMY_SHOT, 1u) == 1u);
-    shot_x0 = sprite_x_of_tile(19u);
+    shot_x0 = sprite_x_of_tile(bullet_tile(19u));
     run_safe_frames(2u);
-    shot_x1 = sprite_x_of_tile(19u);
+    shot_x1 = sprite_x_of_tile(bullet_tile(19u));
     assert(shot_x1 > shot_x0);
     puts("PASS blackwater core brain shields");
 }
@@ -2089,7 +2095,7 @@ static void test_laser_warnings_and_boss_mechanics(void) {
     run_safe_frames(64u);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) > 0u);
     boss_x = sprite_x_of_tile((uint8_t)(boss_sprite_base(BW_BOSS_DOCKMAW) + 3u));
-    assert((uint8_t)(sprite_x_of_tile(18u) + 10u) < boss_x || sprite_x_of_tile(18u) > (uint8_t)(boss_x + 10u));
+    assert((uint8_t)(sprite_x_of_tile(bullet_tile(18u)) + 10u) < boss_x || sprite_x_of_tile(bullet_tile(18u)) > (uint8_t)(boss_x + 10u));
 
     bw_init();
     bw_game.scene = bw_start_stage(2u);
@@ -2115,7 +2121,7 @@ static void test_laser_warnings_and_boss_mechanics(void) {
     assert(bw_game.boss_phase == 1u);
     assert(bw_count_objects(BW_OBJ_ENEMY_SHOT) > 0u);
     lockjaw_x = sprite_x_of_tile((uint8_t)(boss_sprite_base(BW_BOSS_LOCKJAW) + 3u));
-    lockjaw_shot_x = sprite_x_of_tile(18u);
+    lockjaw_shot_x = sprite_x_of_tile(bullet_tile(18u));
     assert(lockjaw_x != 255u && lockjaw_shot_x != 255u);
     assert((uint8_t)(lockjaw_shot_x + 10u) < lockjaw_x || lockjaw_shot_x > (uint8_t)(lockjaw_x + 10u));
 
@@ -2370,7 +2376,7 @@ static void test_enemy_shot_warns_before_it_kills(void) {
     world_tick();
     assert(bw_game.player_dead == 0u);
     assert(sprite_has_tile(16u));
-    assert(sprite_has_tile(18u));
+    assert(!sprite_has_tile(18u));
 
     for (i = 0u; i < 8u && !bw_game.player_dead; i++) {
         bw_game.invuln_timer = 0u;
@@ -2382,6 +2388,56 @@ static void test_enemy_shot_warns_before_it_kills(void) {
     assert(bw_game.hit_timer > 0u);
     assert(bw_game.palette_flash > 0u);
     puts("PASS enemy shot warns before it kills");
+}
+
+static int16_t gate_walker_hp_after_charge(uint8_t frames) {
+    BWInput hold = {0};
+    bw_init();
+    bw_game.scene = bw_start_stage(0u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.boss_spawned = 1u;
+    bw_game.scroll_y = 0u;
+    hold.a = 1u;
+    while (frames--) bw_update(&hold);
+    bw_test_spawn_enemy(BW_ENEMY_GATE_WALKER, bw_player_x_px(), bw_player_y_px() - 12);
+    release_all();
+    return bw_test_enemy_hp(BW_ENEMY_GATE_WALKER);
+}
+
+static void test_charged_needle_damage(void) {
+    assert(gate_walker_hp_after_charge(44u) == 8);
+    assert(gate_walker_hp_after_charge(45u) == 2);
+    assert(gate_walker_hp_after_charge(BW_CHARGE_FULL) == -1);
+    puts("PASS full charge breaks a gate walker in one release");
+}
+
+static void test_graze_once_per_armed_shot(void) {
+    bw_init();
+    bw_game.scene = bw_start_stage(0u);
+    bw_game.scene = BW_SCENE_PLAY;
+    bw_game.boss_spawned = 1u;
+    bw_game.scroll_y = 0u;
+    bw_test_set_object_position(BW_OBJ_PLAYER, 0u, 80, 80);
+    bw_test_spawn_enemy_shot(89, 74, 0u);
+
+    bw_game.invuln_timer = 0u;
+    world_tick();
+    assert(bw_game.score == 0u);  /* Hollow shot is harmless. */
+    run_safe_frames(12u);
+    assert(sprite_has_tile(18u));
+    assert(bw_game.score == 0u);  /* Invulnerable passes earn nothing. */
+    bw_game.invuln_timer = 0u;
+    bw_test_award_score(100u);
+    bw_game.chain_timer = 5u;
+    tick_empty();
+    assert(bw_game.score == 150u && bw_game.graze_timer);
+    assert(bw_game.chain_timer > 5u && bw_game.chain_count == 1u);
+    run_frames(3u);
+    assert(bw_game.score == 150u);
+    bw_test_set_object_position(BW_OBJ_ENEMY_SHOT, 0u, 80, 80);
+    tick_empty();
+    assert(bw_game.player_dead && bw_game.score == 150u);
+    puts("PASS grazing refreshes a chain once and leaves the shot live");
 }
 
 static void test_closing_walls_do_not_pin_a_still_ship(void) {
@@ -2468,6 +2524,8 @@ int main(void) {
     test_player_escapes_terrain_that_closes_in();
     test_terrain_patches_mark_opened_cells();
     test_enemy_shot_warns_before_it_kills();
+    test_graze_once_per_armed_shot();
+    test_charged_needle_damage();
     test_closing_walls_do_not_pin_a_still_ship();
     puts("All C tests passed.");
     return 0;

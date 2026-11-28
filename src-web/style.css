@@ -89,7 +89,7 @@ button:focus-visible {
 .device-bar {
   min-height: 34px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-items: center;
   gap: 8px;
 }
@@ -589,4 +589,57 @@ canvas {
   .level-debug-actions {
     justify-content: flex-start;
   }
+}
+
+.key-guide {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) and (min-height: 700px) {
+  .key-guide {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    margin: 0;
+    font-size: 0.7rem;
+    color: #343841;
+  }
+
+  .key-guide kbd {
+    font-family: inherit;
+    font-weight: 750;
+  }
+}
+
+/* In landscape, keep both thumbs beside the LCD and all controls on screen. */
+@media (orientation: landscape) and (max-height: 600px) and (min-width: 520px) {
+  .gameboy {
+    width: min(920px, calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right) - 12px));
+    height: 100%;
+    min-height: 0;
+    padding: 8px 16px;
+    border-radius: 20px;
+    grid-template:
+      "bar bar bar" auto
+      "dpad lcd actions" minmax(0, 1fr)
+      "system system system" auto / minmax(82px, 1fr) minmax(0, 2.6fr) minmax(82px, 1fr);
+    gap: 6px 12px;
+  }
+
+  .device-bar { grid-area: bar; }
+  .controls-deck { display: contents; }
+  .controls-deck::after { display: none; }
+  .screen-bezel {
+    grid-area: lcd;
+    align-self: center;
+    width: min(100%, calc((100dvh - 106px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * 1.11));
+    padding: 8px;
+    border-radius: 12px;
+  }
+  .screen-bezel canvas { width: 100%; }
+  .dpad, .action-pad { align-self: center; }
+  .system-controls { padding: 0; }
+  .system-button { min-height: 32px; transform: none; }
+  .system-button:active, .system-button.active { transform: translateY(2px); }
 }

@@ -20,11 +20,15 @@ function verticalShiftScore(current, previous, width, height, shift) {
 
 export function detectVerticalTearFrame(current, previous, width, height) {
   if (!current || !previous) return false;
+  // Scores are nonnegative. A close stationary match rules out the required
+  // 0.30 improvement immediately, including on static menus and HUD frames.
+  const stationary = verticalShiftScore(current, previous, width, height, 0);
+  if (stationary <= 0.30) return false;
   let bestShift = 0;
   let bestScore = 9;
   let steadyScore = 9;
   for (let shift = -8; shift <= 8; shift++) {
-    const score = verticalShiftScore(current, previous, width, height, shift);
+    const score = shift === 0 ? stationary : verticalShiftScore(current, previous, width, height, shift);
     if (score < bestScore) {
       bestScore = score;
       bestShift = shift;
@@ -80,7 +84,7 @@ export function createCanvasScreen(canvas) {
         return;
       }
       droppedLastFrame = false;
-      if (sourceViewBuffer !== source.buffer || !sourceView || sourceView.length !== (source.length >>> 2)) {
+      if (sourceViewBuffer !== source.buffer || !sourceView || sourceView.byteOffset !== source.byteOffset || sourceView.length !== (source.length >>> 2)) {
         sourceView = new Uint32Array(source.buffer, source.byteOffset, source.length >>> 2);
         sourceViewBuffer = source.buffer;
       }

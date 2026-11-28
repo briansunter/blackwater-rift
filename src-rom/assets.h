@@ -12,6 +12,8 @@ BANKREF_EXTERN(title_logo_tiles)
 BANKREF_EXTERN(title_deco_tiles)
 
 extern const uint8_t bg_tiles[];
+extern const uint8_t stage_terrain_tiles[];
+extern const uint8_t active_vent_tile[];
 extern const uint8_t font_tiles[];
 extern const uint8_t sprite_tiles[];
 extern const uint16_t music_notes[11][8];

@@ -91,7 +91,13 @@ On the web shell, **X = A/fire, Z = B/bomb, Enter = Start, Space = Select**, arr
 
 The Wisp dies in one hit (unless a Shield Cell is equipped). On death you drop one weapon-power level, lose one speed level (floor 0), respawn near the bottom of the screen, and most small bullets are cleared. If terrain has closed over the respawn point, the ship is shoved into the open channel instead of being pinned.
 
-The Wisp is drawn as a black body with light wings. **The black body is the hitbox** — the wings do not take damage, so you can shave past bullets that look like they touched the craft. Enemy shots announce themselves as a hollow ring, then harden into a solid diamond; only the diamond kills. Spikes and black pools on the ground are the terrain that kills. When something does connect, the screen inverts and the HUD names it (`BULLET`, `HAZARD`, `RAMMED`, `BOSS`, or `BLOCKED` if a Shield Cell ate the hit).
+The Wisp has an 8×8 hull with a lit canopy and twin exhaust plumes. The hull takes hits. The exhaust is safe. Enemy shots announce themselves as a hollow ring, then harden into a solid diamond; only the diamond kills. Spikes and black pools on the ground are the terrain that kills. When something does connect, the screen inverts and the HUD names it (`BULLET`, `HAZARD`, `RAMMED`, `BOSS`, or `BLOCKED` if a Shield Cell ate the hit).
+
+Fly within four pixels of a live bullet to **graze** it for 50 points and refresh your current score chain. Each bullet pays once and stays dangerous. The HUD confirms the graze. Spawn and bomb invulnerability suspend graze rewards.
+
+Release fire after 45 frames for a charged attack. Hold through the full-charge tone at 90 frames for two extra damage per charged projectile.
+
+On touchscreens, slide into a corner of the D-pad to dodge diagonally. Slide back to the center to stop.
 
 Speed pickups raise movement speed from 0 (precise) to 3 (very fast, rare).
 
@@ -207,7 +213,7 @@ Cost: zero sprites for the HUD, no per-line SCY juggling, and `SCY_REG` can be b
 
 ### Incremental playfield updates
 
-A full playfield rebuild is expensive on a 4 MHz CPU — all 17 visible map rows, each 20 tiles, with terrain generated per tile. Cycle measurement (`make debug-rom && npm run profile`) puts one full rebuild at ~150k cycles, more than two frame budgets. So the renderer only does one when the terrain genuinely changes wholesale: entering a stage or a menu rebuild.
+A full playfield rebuild generates 17 rows of 20 tiles. The Glass Reef profile measured about 110,000 CPU cycles for the rebuild function alone. Stage entry, a large scroll jump, or the closing Rift Heart corridor can require a rebuild.
 
 Everything else is patched in place:
 
@@ -215,7 +221,9 @@ Everything else is patched in place:
 - **Opened terrain** (destructibles, gates) records the changed `(column, map row)` cells in `bw_game.terrain_patch_*`; the renderer repaints those rows and nothing else. The queue overflows into a full rebuild if a frame somehow changes more than `BW_TERRAIN_PATCH_MAX` cells.
 - **Boss appearance** touches only the two screen-fixed body rows.
 
-The Rift Heart escape used to rebuild the whole map at every scroll step (a >150k-cycle hitch every 16 frames); it now costs a single row update, leaving the game comfortably inside its frame budget during the finale.
+Once the Rift Heart corridor closes, scrolling streams one row at a time. The HUD rewrites a row when its contents change. Object updates, collisions and sprite collection stop at the highest occupied pool slot.
+
+With the ship moving and firing in the emulator, average active work per frame fell from 56,739 to 35,090 cycles in Glass Reef and from 51,570 to 31,298 against Cinder Tread. Each profile measured 180 frames after 60 warm-up frames. Run the same scenarios with `make debug-rom && npm run profile` and `PROFILE_SCENARIO=boss npm run profile`.
 
 ### Object pool with generational handles
 
@@ -238,7 +246,7 @@ Every despawn bumps the slot's generation. Every dereference compares the handle
 
 ![Background tile sheet](docs/screenshots/bg-tiles.png)
 
-*14 background tiles: water, ground, walls, low obstacles, destructibles, hazards, turret mounts, gates, black pools, crystal, vent warnings, boss bodies, UI dark.*
+*14 base terrain and UI tiles, three terrain variants for each of the six stages, and the erupting Ash Flats vent.*
 
 Tiles are **hand-authored hex** in `src-rom/assets.c`, using `TILE2`/`TILE8` macros so 8×8 layouts read like pixel art at a glance:
 

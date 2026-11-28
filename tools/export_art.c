@@ -141,6 +141,7 @@ static void print_frame(uint8_t stage, const char *view) {
         bw_game.scroll_y,
         (uint8_t)(bw_game.boss_spawned && !bw_game.boss_defeated),
         bw_game.boss_phase);
+    printf("\"activeVent\":%u,", (unsigned)(stage == BW_BOSS_CINDER_TREAD && (bw_game.stage_timer & 32u)));
     printf("\"hud\":");
     print_json_string(hud);
     printf(",\"hudDetail\":");

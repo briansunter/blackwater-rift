@@ -100,7 +100,7 @@ export function bindVirtualButtons({ root = document, input, bindings = CONTROL_
   });
 
   if (typeof root.addEventListener === "function") {
-    root.addEventListener("blur", clearActiveSources);
+    (root.defaultView ?? root).addEventListener("blur", clearActiveSources);
     root.addEventListener("visibilitychange", clearActiveSources);
   }
 
@@ -108,7 +108,7 @@ export function bindVirtualButtons({ root = document, input, bindings = CONTROL_
     clearActiveSources();
     unbind.forEach((release) => release());
     if (typeof root.removeEventListener === "function") {
-      root.removeEventListener("blur", clearActiveSources);
+      (root.defaultView ?? root).removeEventListener("blur", clearActiveSources);
       root.removeEventListener("visibilitychange", clearActiveSources);
     }
   };
@@ -119,53 +119,53 @@ export function bindDirectionalPads({ root = document, input, bindings = CONTROL
   const directions = ["up", "down", "left", "right"];
 
   root.querySelectorAll("[data-dpad]").forEach((pad) => {
-    let activeControl = null;
+    let horizontal = null;
+    let vertical = null;
     let activePointerId = null;
 
     const buttons = new Map(directions.map((control) => [control, pad.querySelector(`[data-key="${control}"]`)]));
-    const setActiveControl = (control) => {
-      if (control === activeControl) return;
-      /* Release only the direction this pad owns so a keyboard-held
-       * direction is not cancelled by a D-pad tap. */
-      if (activeControl) {
-        setInputState(input, bindings, activeControl, false);
-        buttons.get(activeControl)?.classList.remove("active");
+    const changeDirection = (previous, next) => {
+      if (previous === next) return next;
+      if (previous) {
+        setInputState(input, bindings, previous, false);
+        buttons.get(previous)?.classList.remove("active");
       }
-      setInputState(input, bindings, control, true);
-      buttons.get(control)?.classList.toggle("active", true);
-      activeControl = control;
+      if (next) {
+        setInputState(input, bindings, next, true);
+        buttons.get(next)?.classList.toggle("active", true);
+      }
+      return next;
     };
     const clearActiveControl = () => {
-      if (activeControl) {
-        setInputState(input, bindings, activeControl, false);
-        buttons.get(activeControl)?.classList.remove("active");
-      }
-      activeControl = null;
+      horizontal = changeDirection(horizontal, null);
+      vertical = changeDirection(vertical, null);
     };
-    const controlFromPointer = (event) => {
+    const steer = (event) => {
       const rect = pad.getBoundingClientRect();
-      const x = event.clientX - rect.left - rect.width / 2;
-      const y = event.clientY - rect.top - rect.height / 2;
-      if (Math.abs(x) > Math.abs(y)) return x < 0 ? "left" : "right";
-      if (Math.abs(y) > 0) return y < 0 ? "up" : "down";
-      return activeControl;
+      const x = (event.clientX - rect.left) / rect.width - 0.5;
+      const y = (event.clientY - rect.top) / rect.height - 0.5;
+      const dx = Math.abs(x);
+      const dy = Math.abs(y);
+      // A small neutral center allows a thumb to stop without lifting.
+      // At the corners both axes engage, just like two held arrow keys.
+      const across = dx > 0.12 && dx >= dy * 0.5;
+      const along = dy > 0.12 && dy >= dx * 0.5;
+      horizontal = changeDirection(horizontal, across ? (x < 0 ? "left" : "right") : null);
+      vertical = changeDirection(vertical, along ? (y < 0 ? "up" : "down") : null);
     };
     const isActivePointer = (event) => activePointerId != null && (event.pointerId == null || event.pointerId === activePointerId);
     const press = (event) => {
-      const control = controlFromPointer(event);
-      if (!control) return;
+      if (activePointerId != null) return;
       activePointerId = event.pointerId ?? 0;
       event.preventDefault();
       safelyCapturePointer(pad, event);
-      setActiveControl(control);
+      steer(event);
       onInputStart();
     };
     const move = (event) => {
       if (!isActivePointer(event)) return;
-      const control = controlFromPointer(event);
-      if (!control) return;
       event.preventDefault();
-      setActiveControl(control);
+      steer(event);
     };
     const release = (event) => {
       if (!isActivePointer(event)) return;
@@ -180,6 +180,7 @@ export function bindDirectionalPads({ root = document, input, bindings = CONTROL
     pad.addEventListener("pointerup", release);
     pad.addEventListener("pointercancel", release);
     pad.addEventListener("pointerleave", release);
+    pad.addEventListener("lostpointercapture", release);
 
     /* A hidden tab or a blurred window may never deliver the matching
      * pointerup, which would leave the direction stuck down. */
@@ -188,7 +189,7 @@ export function bindDirectionalPads({ root = document, input, bindings = CONTROL
       clearActiveControl();
     };
     if (typeof root.addEventListener === "function") {
-      root.addEventListener("blur", clear);
+      (root.defaultView ?? root).addEventListener("blur", clear);
       root.addEventListener("visibilitychange", clear);
     }
 
@@ -200,8 +201,9 @@ export function bindDirectionalPads({ root = document, input, bindings = CONTROL
       pad.removeEventListener("pointerup", release);
       pad.removeEventListener("pointercancel", release);
       pad.removeEventListener("pointerleave", release);
+      pad.removeEventListener("lostpointercapture", release);
       if (typeof root.removeEventListener === "function") {
-        root.removeEventListener("blur", clear);
+        (root.defaultView ?? root).removeEventListener("blur", clear);
         root.removeEventListener("visibilitychange", clear);
       }
     });
@@ -268,14 +270,14 @@ export function bindKeyboardControls({
 
   root.addEventListener("keydown", press);
   root.addEventListener("keyup", release);
-  root.addEventListener("blur", clear);
+  (root.defaultView ?? root).addEventListener("blur", clear);
   root.addEventListener("visibilitychange", clear);
 
   return () => {
     clear();
     root.removeEventListener("keydown", press);
     root.removeEventListener("keyup", release);
-    root.removeEventListener("blur", clear);
+    (root.defaultView ?? root).removeEventListener("blur", clear);
     root.removeEventListener("visibilitychange", clear);
   };
 }

@@ -53,6 +53,8 @@ static uint8_t   bw_pool_alive[BW_POOL_CAP];
 static uint8_t   bw_pool_gen[BW_POOL_CAP];
 static uint8_t   bw_pool_free[BW_POOL_CAP];
 static uint8_t   bw_pool_free_top;
+/* Exclusive upper bound on live slots. Preserve slot order during mutation. */
+static uint8_t   bw_pool_end;
 
 static uint8_t terrain_open_count;
 static uint8_t terrain_open_stage[BW_TERRAIN_OPEN_MAX];
@@ -452,6 +454,7 @@ static void bw_pool_init(void) {
         bw_pool_gen[i] = 1u;
         bw_pool_free[i] = (uint8_t)(BW_POOL_CAP - 1u - i);
     }
+    bw_pool_end = 0u;
     bw_pool_free_top = BW_POOL_CAP;
 }
 
@@ -461,7 +464,7 @@ static BWHandle bw_pool_spawn(void) {
     bw_pool_free_top--;
     slot = bw_pool_free[bw_pool_free_top];
     bw_pool_alive[slot] = 1u;
-    memset(&bw_pool[slot], 0, sizeof(BWPoolRow));
+    if (slot >= bw_pool_end) bw_pool_end = (uint8_t)(slot + 1u);
     return BW_MAKE_HANDLE(slot, bw_pool_gen[slot]);
 }
 
@@ -476,6 +479,7 @@ void bw_pool_despawn(BWHandle h) {
     bw_pool_gen[slot]++;
     if (bw_pool_gen[slot] == 0u) bw_pool_gen[slot] = 1u;
     bw_pool_free[bw_pool_free_top++] = slot;
+    while (bw_pool_end && !bw_pool_alive[bw_pool_end - 1u]) bw_pool_end--;
 }
 
 static uint8_t bw_handle_live(BWHandle h) {
@@ -615,7 +619,7 @@ uint16_t boss_time_bonus(void) {
 
 static void clear_enemy_bullets(void) {
     uint8_t i;
-    for (i = 0u; i < BW_POOL_CAP; i++) {
+    for (i = 0u; i < bw_pool_end; i++) {
         if (!bw_pool_alive[i]) continue;
         if (bw_pool[i].obj.type == BW_OBJ_ENEMY_SHOT) {
             bw_pool_despawn(BW_MAKE_HANDLE(i, bw_pool_gen[i]));
@@ -713,6 +717,8 @@ static void player_hit(uint8_t cause) {
     p = pos_of(bw_game.player);
     if (p != 0) spawn_explosion((int16_t)(p->x >> BW_FP_SHIFT), (int16_t)(p->y >> BW_FP_SHIFT));
     bw_game.player_dead = 1u;
+    bw_game.charge_frames = 0u;
+    bw_game.charge_pinged = 0u;
     bw_game.respawn_timer = 72u;
     note_hit(cause);
     set_sfx(BW_SFX_PLAYER_DEATH);
@@ -792,7 +798,7 @@ static void detonate_bomb(void) {
     uint8_t i;
     if (bw_game.bombs == 0u) return;
     bw_game.bombs--;
-    for (i = 0u; i < BW_POOL_CAP; i++) {
+    for (i = 0u; i < bw_pool_end; i++) {
         if (!bw_pool_alive[i]) continue;
         {
             BWObject *o = &bw_pool[i].obj;
@@ -836,14 +842,13 @@ static void fire_weapon(uint8_t charged) {
     int16_t x;
     int16_t y;
     uint8_t pow;
-    uint8_t lens;
     p = pos_of(bw_game.player);
     if (p == 0) return;
     x = (int16_t)(p->x >> BW_FP_SHIFT);
     y = (int16_t)(p->y >> BW_FP_SHIFT);
     pow = bw_game.weapon_power;
-    lens = 0u;
     if (charged) {
+        if (bw_game.charge_frames >= BW_CHARGE_FULL) pow += 2u;
         if (bw_game.weapon == BW_WEAPON_FAN) {
             spawn_player_shot(x, (int16_t)(y - 9), (int16_t)-BW_FIX(1), (int16_t)-BW_FIX(5), (uint8_t)(3u + pow), 0u, 13u);
             spawn_player_shot(x, (int16_t)(y - 9), 0, (int16_t)-BW_FIX(6), (uint8_t)(3u + pow), 0u, 13u);
@@ -855,7 +860,7 @@ static void fire_weapon(uint8_t charged) {
             spawn_player_shot((int16_t)(x - 10), y, 0, 0, (uint8_t)(3u + pow), BW_FLAG_PIERCING, 15u);
             spawn_player_shot((int16_t)(x + 10), y, 0, 0, (uint8_t)(3u + pow), BW_FLAG_PIERCING, 15u);
         } else {
-            spawn_player_shot(x, (int16_t)(y - 10), 0, (int16_t)-BW_FIX(7), (uint8_t)(5u + pow + lens), BW_FLAG_PIERCING, 12u);
+            spawn_player_shot(x, (int16_t)(y - 10), 0, (int16_t)-BW_FIX(7), (uint8_t)(5u + pow), BW_FLAG_PIERCING, 12u);
         }
         set_sfx(BW_SFX_PLAYER_SHOT);
         return;
@@ -863,11 +868,11 @@ static void fire_weapon(uint8_t charged) {
 
     if (bw_game.weapon == BW_WEAPON_NEEDLE) {
         if (pow == 1u) {
-            spawn_player_shot(x, (int16_t)(y - 9), 0, (int16_t)-BW_FIX(6), (uint8_t)(1u + lens), 0u, 10u);
+            spawn_player_shot(x, (int16_t)(y - 9), 0, (int16_t)-BW_FIX(6), 1u, 0u, 10u);
         } else {
-            spawn_player_shot((int16_t)(x - 4), (int16_t)(y - 9), 0, (int16_t)-BW_FIX(6), (uint8_t)(1u + lens), 0u, 10u);
-            spawn_player_shot((int16_t)(x + 4), (int16_t)(y - 9), 0, (int16_t)-BW_FIX(6), (uint8_t)(1u + lens), 0u, 10u);
-            if (pow >= 3u) spawn_player_shot(x, (int16_t)(y - 13), 0, (int16_t)-BW_FIX(7), (uint8_t)(1u + lens), 0u, 10u);
+            spawn_player_shot((int16_t)(x - 4), (int16_t)(y - 9), 0, (int16_t)-BW_FIX(6), 1u, 0u, 10u);
+            spawn_player_shot((int16_t)(x + 4), (int16_t)(y - 9), 0, (int16_t)-BW_FIX(6), 1u, 0u, 10u);
+            if (pow >= 3u) spawn_player_shot(x, (int16_t)(y - 13), 0, (int16_t)-BW_FIX(7), 1u, 0u, 10u);
         }
     } else if (bw_game.weapon == BW_WEAPON_FAN) {
         spawn_player_shot((int16_t)(x - 3), (int16_t)(y - 8), (int16_t)-BW_FIX(1), (int16_t)-BW_FIX(4), 1u, 0u, 10u);
@@ -878,7 +883,7 @@ static void fire_weapon(uint8_t charged) {
             spawn_player_shot((int16_t)(x + 7), (int16_t)(y - 6), BW_FIX(2), (int16_t)-BW_FIX(4), 1u, 0u, 10u);
         }
     } else if (bw_game.weapon == BW_WEAPON_DRILL) {
-        spawn_player_shot(x, (int16_t)(y - 9), 0, (int16_t)-BW_FIX(7), (uint8_t)(2u + pow + lens), BW_FLAG_PIERCING, 12u);
+        spawn_player_shot(x, (int16_t)(y - 9), 0, (int16_t)-BW_FIX(7), (uint8_t)(2u + pow), BW_FLAG_PIERCING, 12u);
     } else if (bw_game.weapon == BW_WEAPON_MINE) {
         spawn_player_shot(x, (int16_t)(y + 8), 0, (pow >= 2u) ? (int16_t)-BW_FIX(1) : BW_FIX(1) / 2, (uint8_t)(2u + pow), BW_FLAG_MINE, 14u);
     } else {
@@ -993,38 +998,128 @@ static uint8_t spawn_boss(void) {
     return 1u;
 }
 
+/* Each opening is a sequence of enemy and pickup placements in wave order. */
+typedef struct WaveSpawn {
+    uint8_t wave, kind, x, y;
+    int8_t pattern;
+} WaveSpawn;
+
+#define ENEMY(wave, name, x, y, dir) { wave, BW_ENEMY_##name, x, y, dir }
+#define PICKUP(wave, name, x, y) { wave, BW_ENEMY_TYPE_COUNT + BW_PICKUP_##name, x, y, 0 }
+#define END_OPENING { 0xffu, 0, 0, 0, 0 }
+static const WaveSpawn docks_opening[] = {
+    ENEMY(0, SKIM_DART, 60, 12, 0),
+    ENEMY(0, SKIM_DART, 100, 8, 0),
+    ENEMY(1, SKIM_DART, 40, 8, 0),
+    ENEMY(1, SKIM_DART, 72, 0, 0),
+    ENEMY(1, SKIM_DART, 104, 8, 0),
+    ENEMY(1, SKIM_DART, 136, 0, 0),
+    PICKUP(1, POWER, 80, 24),
+    ENEMY(2, REEF_TURRET, 32, 24, 0),
+    ENEMY(2, SPLIT_GULL, 44, 0, -1),
+    ENEMY(2, SPLIT_GULL, 116, 0, 1),
+    PICKUP(3, WEAPON_F, 80, 20),
+    ENEMY(3, MUD_CRAWLER, 24, 20, 1),
+    ENEMY(3, MUD_CRAWLER, 136, 16, -1),
+    END_OPENING
+};
+static const WaveSpawn reef_opening[] = {
+    ENEMY(0, IRON_LEECH, 40, 8, 0),
+    ENEMY(0, IRON_LEECH, 120, 8, 0),
+    ENEMY(1, SHELLBACK, 80, 8, 0),
+    PICKUP(1, WEAPON_D, 70, 24),
+    ENEMY(2, CHAIN_MINE, 64, 28, 0),
+    ENEMY(2, CHAIN_MINE, 96, 28, 0),
+    ENEMY(2, SIGNAL_WASP, 150, 40, 1),
+    END_OPENING
+};
+static const WaveSpawn canal_opening[] = {
+    ENEMY(0, MUD_CRAWLER, 40, 8, 1),
+    ENEMY(0, SPORE_POD, 110, 12, 0),
+    ENEMY(1, GATE_WALKER, 80, 8, 0),
+    PICKUP(1, SPEED, 60, 24),
+    ENEMY(2, CORE_EYE, 40, 18, 0),
+    ENEMY(2, CORE_EYE, 120, 18, 0),
+    END_OPENING
+};
+static const WaveSpawn flats_opening[] = {
+    ENEMY(0, GATE_WALKER, 68, 8, 0),
+    ENEMY(0, SHELLBACK, 112, 8, 0),
+    ENEMY(0, SKIM_DART, 84, 4, 0),
+    ENEMY(1, REEF_TURRET, 40, 18, 0),
+    ENEMY(1, REEF_TURRET, 120, 18, 0),
+    PICKUP(1, WEAPON_M, 80, 24),
+    ENEMY(2, SIGNAL_WASP, 150, 36, 1),
+    ENEMY(2, SIGNAL_WASP, 10, 54, -1),
+    END_OPENING
+};
+static const WaveSpawn relay_opening[] = {
+    ENEMY(0, SIGNAL_WASP, 150, 40, 1),
+    ENEMY(0, SIGNAL_WASP, 10, 24, -1),
+    ENEMY(1, CORE_EYE, 80, 18, 0),
+    PICKUP(1, WEAPON_S, 80, 30),
+    ENEMY(2, RIFT_LARVA, 48, 8, 0),
+    ENEMY(2, RIFT_LARVA, 112, 8, 0),
+    ENEMY(2, SPORE_POD, 80, 12, 0),
+    END_OPENING
+};
+static const WaveSpawn rift_opening[] = {
+    ENEMY(0, RIFT_LARVA, 44, 8, 0),
+    ENEMY(0, RIFT_LARVA, 116, 8, 0),
+    ENEMY(0, SKIM_DART, 80, 4, 0),
+    ENEMY(1, CORE_EYE, 44, 18, 0),
+    ENEMY(1, SHELLBACK, 96, 8, 0),
+    ENEMY(2, GATE_WALKER, 80, 8, 0),
+    ENEMY(2, SPORE_POD, 120, 16, 0),
+    END_OPENING
+};
+#undef ENEMY
+#undef PICKUP
+#undef END_OPENING
+
 static void stage_wave(uint8_t stage, uint8_t wave) {
-    if (stage == 0u) {
-        if (wave == 0u) { spawn_enemy(BW_ENEMY_SKIM_DART, 60, 12, 0); spawn_enemy(BW_ENEMY_SKIM_DART, 100, 8, 0); }
-        else if (wave == 1u) { spawn_enemy(BW_ENEMY_SKIM_DART, 40, 8, 0); spawn_enemy(BW_ENEMY_SKIM_DART, 72, 0, 0); spawn_enemy(BW_ENEMY_SKIM_DART, 104, 8, 0); spawn_enemy(BW_ENEMY_SKIM_DART, 136, 0, 0); spawn_pickup(BW_PICKUP_POWER, 80, 24); }
-        else if (wave == 2u) { spawn_enemy(BW_ENEMY_REEF_TURRET, 32, 24, 0); spawn_enemy(BW_ENEMY_SPLIT_GULL, 44, 0, -1); spawn_enemy(BW_ENEMY_SPLIT_GULL, 116, 0, 1); }
-        else if (wave == 3u) { spawn_pickup(BW_PICKUP_WEAPON_F, 80, 20); spawn_enemy(BW_ENEMY_MUD_CRAWLER, 24, 20, 1); spawn_enemy(BW_ENEMY_MUD_CRAWLER, 136, 16, -1); }
-        else { spawn_enemy((wave & 1u) ? BW_ENEMY_SPLIT_GULL : BW_ENEMY_REEF_TURRET, (int16_t)(32u + (wave * 17u) % 96u), 8, (wave & 1u) ? -1 : 1); }
-    } else if (stage == 1u) {
-        if (wave == 0u) { spawn_enemy(BW_ENEMY_IRON_LEECH, 40, 8, 0); spawn_enemy(BW_ENEMY_IRON_LEECH, 120, 8, 0); }
-        else if (wave == 1u) { spawn_enemy(BW_ENEMY_SHELLBACK, 80, 8, 0); spawn_pickup(BW_PICKUP_WEAPON_D, 70, 24); }
-        else if (wave == 2u) { spawn_enemy(BW_ENEMY_CHAIN_MINE, 64, 28, 0); spawn_enemy(BW_ENEMY_CHAIN_MINE, 96, 28, 0); spawn_enemy(BW_ENEMY_SIGNAL_WASP, 150, 40, 1); }
-        else { spawn_enemy((wave & 1u) ? BW_ENEMY_SHELLBACK : BW_ENEMY_SIGNAL_WASP, (wave & 1u) ? 80 : 10, 12, (wave & 1u) ? 0 : -1); }
-    } else if (stage == 2u) {
-        if (wave == 0u) { spawn_enemy(BW_ENEMY_MUD_CRAWLER, 40, 8, 1); spawn_enemy(BW_ENEMY_SPORE_POD, 110, 12, 0); }
-        else if (wave == 1u) { spawn_enemy(BW_ENEMY_GATE_WALKER, 80, 8, 0); spawn_pickup(BW_PICKUP_SPEED, 60, 24); }
-        else if (wave == 2u) { spawn_enemy(BW_ENEMY_CORE_EYE, 40, 18, 0); spawn_enemy(BW_ENEMY_CORE_EYE, 120, 18, 0); }
-        else { spawn_enemy((wave & 1u) ? BW_ENEMY_GATE_WALKER : BW_ENEMY_SPORE_POD, (int16_t)(48u + (wave * 13u) % 64u), 8, 0); }
-    } else if (stage == 3u) {
-        if (wave == 0u) { spawn_enemy(BW_ENEMY_GATE_WALKER, 68, 8, 0); spawn_enemy(BW_ENEMY_SHELLBACK, 112, 8, 0); spawn_enemy(BW_ENEMY_SKIM_DART, 84, 4, 0); }
-        else if (wave == 1u) { spawn_enemy(BW_ENEMY_REEF_TURRET, 40, 18, 0); spawn_enemy(BW_ENEMY_REEF_TURRET, 120, 18, 0); spawn_pickup(BW_PICKUP_WEAPON_M, 80, 24); }
-        else if (wave == 2u) { spawn_enemy(BW_ENEMY_SIGNAL_WASP, 150, 36, 1); spawn_enemy(BW_ENEMY_SIGNAL_WASP, 10, 54, -1); }
-        else { spawn_enemy((wave & 1u) ? BW_ENEMY_GATE_WALKER : BW_ENEMY_SHELLBACK, (int16_t)(44u + (wave * 19u) % 72u), 8, 0); }
-    } else if (stage == 4u) {
-        if (wave == 0u) { spawn_enemy(BW_ENEMY_SIGNAL_WASP, 150, 40, 1); spawn_enemy(BW_ENEMY_SIGNAL_WASP, 10, 24, -1); bw_game.last_sfx = BW_SFX_WARNING; }
-        else if (wave == 1u) { spawn_enemy(BW_ENEMY_CORE_EYE, 80, 18, 0); spawn_pickup(BW_PICKUP_WEAPON_S, 80, 30); }
-        else if (wave == 2u) { spawn_enemy(BW_ENEMY_RIFT_LARVA, 48, 8, 0); spawn_enemy(BW_ENEMY_RIFT_LARVA, 112, 8, 0); spawn_enemy(BW_ENEMY_SPORE_POD, 80, 12, 0); }
-        else { spawn_enemy((wave & 1u) ? BW_ENEMY_CORE_EYE : BW_ENEMY_RIFT_LARVA, (int16_t)(30u + (wave * 23u) % 100u), 8, 0); }
+    static const WaveSpawn *const openings[BW_STAGE_COUNT] = {
+        docks_opening, reef_opening, canal_opening, flats_opening, relay_opening, rift_opening
+    };
+    if (wave < (stage == 0u ? 4u : 3u)) {
+        const WaveSpawn *spawn = openings[stage];
+        while (spawn->wave < wave) spawn++;
+        while (spawn->wave == wave) {
+            if (spawn->kind < BW_ENEMY_TYPE_COUNT) spawn_enemy(spawn->kind, spawn->x, spawn->y, spawn->pattern);
+            else spawn_pickup((uint8_t)(spawn->kind - BW_ENEMY_TYPE_COUNT), spawn->x, spawn->y);
+            spawn++;
+        }
+        if (stage == 4u && wave == 0u) set_sfx(BW_SFX_WARNING);
+    } else if (wave == 4u || wave == 8u) {
+        /* A staggered pair leaves a center lane. The return pass swaps
+         * which flank arrives first after the mid-stage checkpoint. */
+        static const uint8_t escorts[BW_STAGE_COUNT] = {
+            BW_ENEMY_SPLIT_GULL, BW_ENEMY_IRON_LEECH, BW_ENEMY_MUD_CRAWLER,
+            BW_ENEMY_SKIM_DART, BW_ENEMY_SIGNAL_WASP, BW_ENEMY_RIFT_LARVA
+        };
+        spawn_enemy(escorts[stage], 44, wave == 4u ? 22 : 8, 1);
+        spawn_enemy(escorts[stage], 116, wave == 4u ? 8 : 22, -1);
     } else {
-        if (wave == 0u) { spawn_enemy(BW_ENEMY_RIFT_LARVA, 44, 8, 0); spawn_enemy(BW_ENEMY_RIFT_LARVA, 116, 8, 0); spawn_enemy(BW_ENEMY_SKIM_DART, 80, 4, 0); }
-        else if (wave == 1u) { spawn_enemy(BW_ENEMY_CORE_EYE, 44, 18, 0); spawn_enemy(BW_ENEMY_SHELLBACK, 96, 8, 0); }
-        else if (wave == 2u) { spawn_enemy(BW_ENEMY_GATE_WALKER, 80, 8, 0); spawn_enemy(BW_ENEMY_SPORE_POD, 120, 16, 0); }
-        else { spawn_enemy((wave & 1u) ? BW_ENEMY_GATE_WALKER : BW_ENEMY_RIFT_LARVA, (int16_t)(42u + (wave * 11u) % 76u), 8, 0); }
+        switch (stage) {
+            case 0u:
+                spawn_enemy((wave & 1u) ? BW_ENEMY_SPLIT_GULL : BW_ENEMY_REEF_TURRET, (int16_t)(32u + (wave * 17u) % 96u), 8, (wave & 1u) ? -1 : 1);
+                break;
+            case 1u:
+                spawn_enemy((wave & 1u) ? BW_ENEMY_SHELLBACK : BW_ENEMY_SIGNAL_WASP, (wave & 1u) ? 80 : 10, 12, (wave & 1u) ? 0 : -1);
+                break;
+            case 2u:
+                spawn_enemy((wave & 1u) ? BW_ENEMY_GATE_WALKER : BW_ENEMY_SPORE_POD, (int16_t)(48u + (wave * 13u) % 64u), 8, 0);
+                break;
+            case 3u:
+                spawn_enemy((wave & 1u) ? BW_ENEMY_GATE_WALKER : BW_ENEMY_SHELLBACK, (int16_t)(44u + (wave * 19u) % 72u), 8, 0);
+                break;
+            case 4u:
+                spawn_enemy((wave & 1u) ? BW_ENEMY_CORE_EYE : BW_ENEMY_RIFT_LARVA, (int16_t)(30u + (wave * 23u) % 100u), 8, 0);
+                break;
+            default:
+                spawn_enemy((wave & 1u) ? BW_ENEMY_GATE_WALKER : BW_ENEMY_RIFT_LARVA, (int16_t)(42u + (wave * 11u) % 76u), 8, 0);
+                break;
+        }
     }
     if (wave == 5u && !bw_game.medal_spawned) {
         spawn_pickup(BW_PICKUP_RIFT_MEDAL, 80, 20);
@@ -1085,7 +1180,7 @@ void bw_test_spawn_player_shot(int16_t x, int16_t y, uint8_t power) {
 
 int16_t bw_test_enemy_hp(uint8_t type) {
     uint8_t i;
-    for (i = 0u; i < BW_POOL_CAP; i++) {
+    for (i = 0u; i < bw_pool_end; i++) {
         if (!bw_pool_alive[i]) continue;
         {
             BWObject *o = &bw_pool[i].obj;
@@ -1097,7 +1192,7 @@ int16_t bw_test_enemy_hp(uint8_t type) {
 
 void bw_test_set_object_position(uint8_t type, uint8_t subtype, int16_t x, int16_t y) {
     uint8_t i;
-    for (i = 0u; i < BW_POOL_CAP; i++) {
+    for (i = 0u; i < bw_pool_end; i++) {
         if (!bw_pool_alive[i]) continue;
         {
             BWObject *o = &bw_pool[i].obj;
@@ -1148,7 +1243,7 @@ static void update_player(uint8_t mask) {
     old_x = p->x;
     p->x += v->x;
     p->x = clamp_fix_i32(p->x, BW_PLAYER_MIN_X, BW_PLAYER_MAX_X);
-    if (!was_stuck && player_overlaps_tile_kind(p, 0u)) {
+    if (v->x && !was_stuck && player_overlaps_tile_kind(p, 0u)) {
         p->x = old_x;
         v->x = 0;
     }
@@ -1156,11 +1251,11 @@ static void update_player(uint8_t mask) {
     old_y = p->y;
     p->y += v->y;
     p->y = clamp_fix_i32(p->y, BW_PLAYER_MIN_Y, BW_PLAYER_MAX_Y);
-    if (!was_stuck && player_overlaps_tile_kind(p, 0u)) {
+    if (v->y && !was_stuck && player_overlaps_tile_kind(p, 0u)) {
         p->y = old_y;
         v->y = 0;
     }
-    if (player_overlaps_tile_kind(p, 0u)) {
+    if (was_stuck && player_overlaps_tile_kind(p, 0u)) {
         /* Closing terrain (escape walls, a respawn in a brick) must not pin
          * the Wisp. Drift toward the channel, but never into a hazard. */
         int32_t saved_x = p->x;
@@ -1205,7 +1300,7 @@ static void update_player(uint8_t mask) {
 
 static void update_objects(void) {
     uint8_t i;
-    for (i = 0u; i < BW_POOL_CAP; i++) {
+    for (i = 0u; i < bw_pool_end; i++) {
         if (!bw_pool_alive[i]) continue;
         {
             BWObject *o = &bw_pool[i].obj;
@@ -1301,7 +1396,7 @@ static void resolve_collisions(void) {
     uint8_t shot_count = 0u;
     uint8_t target_count = 0u;
 
-    for (i = 0u; i < BW_POOL_CAP; i++) {
+    for (i = 0u; i < bw_pool_end; i++) {
         BWObject *o;
         BWPosition *p;
         BWCollider *c;
@@ -1350,7 +1445,19 @@ static void resolve_collisions(void) {
                 BWHandle eh = BW_MAKE_HANDLE(i, bw_pool_gen[i]);
                 if (!rect_hit(px, py, pw, ph,
                               collision_x[i], collision_y[i],
-                              collision_w[i], collision_h[i])) continue;
+                              collision_w[i], collision_h[i])) {
+                    /* Enemy shots use state as a one-shot graze latch. */
+                    if (o->type == BW_OBJ_ENEMY_SHOT && !o->timer && !o->state &&
+                        !bw_game.invuln_timer && !bw_game.boss_defeated &&
+                        rect_hit(px - 4, py - 4, pw + 8u, ph + 8u,
+                                 collision_x[i], collision_y[i], collision_w[i], collision_h[i])) {
+                        o->state = 1u;
+                        bw_game.score += 50u;
+                        if (bw_game.chain_count) bw_game.chain_timer = BW_CHAIN_TIME;
+                        bw_game.graze_timer = 30u;
+                    }
+                    continue;
+                }
                 if (o->type == BW_OBJ_PICKUP) {
                     collect_pickup(o->subtype);
                     bw_pool_despawn(eh);
@@ -1510,6 +1617,7 @@ static uint8_t update_play(uint8_t mask) {
     if (bw_game.invuln_timer) bw_game.invuln_timer--;
     if (bw_game.palette_flash) bw_game.palette_flash--;
     if (bw_game.hit_timer) bw_game.hit_timer--;
+    if (bw_game.graze_timer) bw_game.graze_timer--;
     if (bw_game.respawn_timer) {
         bw_game.respawn_timer--;
         if (bw_game.respawn_timer == 0u && bw_game.lives) respawn_player();
@@ -1565,6 +1673,7 @@ static void init_stage_common(uint8_t stage) {
     bw_game.respawn_timer = 0u;
     bw_game.chain_count = 0u;
     bw_game.chain_timer = 0u;
+    bw_game.graze_timer = 0u;
     if (bw_game.bombs == 0u) bw_game.bombs = 3u;
     bw_game.player = spawn_object(BW_OBJ_PLAYER, 0u, 80, 122, 0, 0, 1, 1u, 8u, 8u);
     bw_game.boss = BW_HANDLE_NULL;
@@ -1865,7 +1974,7 @@ uint8_t bw_live_objects(void) BW_BANKED {
 static uint8_t count_objects_matching(uint8_t type, uint8_t subtype, uint8_t match_subtype) {
     uint8_t i;
     uint8_t count = 0u;
-    for (i = 0u; i < BW_POOL_CAP; i++) {
+    for (i = 0u; i < bw_pool_end; i++) {
         if (!bw_pool_alive[i]) continue;
         {
             BWObject *o = &bw_pool[i].obj;
@@ -1908,7 +2017,7 @@ uint8_t bw_collect_sprites(BWSpriteEntry *out, uint8_t max_count) BW_BANKED {
     uint8_t count = 0u;
     uint8_t i;
     if (out == 0 || max_count == 0u) return 0u;
-    for (i = 0u; i < BW_POOL_CAP && count < max_count; i++) {
+    for (i = 0u; i < bw_pool_end && count < max_count; i++) {
         if (!bw_pool_alive[i]) continue;
         {
         BWObject *o = &bw_pool[i].obj;
@@ -1928,13 +2037,8 @@ uint8_t bw_collect_sprites(BWSpriteEntry *out, uint8_t max_count) BW_BANKED {
         x = (int16_t)(fix_to_render_px(render_x) - 4);
         y = (int16_t)(fix_to_render_px(render_y) - 4);
         if (o->type == BW_OBJ_PLAYER) {
-            x = (int16_t)(fix_to_render_px(p->x) - 4);
-            y = (int16_t)(fix_to_render_px(p->y) - 4);
             add_sprite_entry(out, &count, max_count, (bw_game.shield && !(bw_game.frame & 8u)) ? 21u : 1u, x, y, 0u);
-            add_sprite_entry(out, &count, max_count, 2u, (int16_t)(x + 8), y, 0u);
-            add_sprite_entry(out, &count, max_count, 3u, x, (int16_t)(y + 8), 0u);
-            add_sprite_entry(out, &count, max_count, 4u, (int16_t)(x + 8), (int16_t)(y + 8), 0u);
-            if (bw_game.frame & 4u) add_sprite_entry(out, &count, max_count, 5u, (int16_t)(x + 4), (int16_t)(y + 11), 0u);
+            add_sprite_entry(out, &count, max_count, (bw_game.frame & 4u) ? 2u : 3u, x, (int16_t)(y + 8), 0u);
         } else if (o->type == BW_OBJ_BOSS_PART) {
             if (!(bw_game.stage == BW_BOSS_BLACKWATER_CORE && bw_game.boss_phase == 2u)) {
                 add_sprite_entry(out, &count, max_count, r->tile, (int16_t)(x - 8), y, 0u);
@@ -1955,7 +2059,7 @@ uint8_t bw_collect_sprites(BWSpriteEntry *out, uint8_t max_count) BW_BANKED {
         } else {
             uint8_t tile = r->tile;
             if (o->type == BW_OBJ_ENEMY_SHOT && o->timer) {
-                add_sprite_entry(out, &count, max_count, 16u, x, y, 0u);
+                tile = o->subtype ? 23u : 16u;
             }
             add_sprite_entry(out, &count, max_count, tile, x, y, r->flags);
         }
@@ -1965,7 +2069,7 @@ uint8_t bw_collect_sprites(BWSpriteEntry *out, uint8_t max_count) BW_BANKED {
         (bw_game.charge_frames < BW_CHARGE_FULL || !(bw_game.frame & 8u))) {
         BWPosition *p = pos_of(bw_game.player);
         if (p != 0) {
-            uint8_t tile = (bw_game.charge_frames >= BW_CHARGE_FULL) ? 17u : 16u;
+            uint8_t tile = (bw_game.charge_frames >= BW_CHARGE_FULL) ? 17u : (bw_game.charge_frames >= 45u ? 7u : 6u);
             add_sprite_entry(out, &count, max_count, tile, (int16_t)(fix_to_render_px(p->x) + 9), (int16_t)(fix_to_render_px(p->y) - 2), 0u);
         }
     }
@@ -1973,20 +2077,18 @@ uint8_t bw_collect_sprites(BWSpriteEntry *out, uint8_t max_count) BW_BANKED {
 }
 
 static void build_bg_rows(uint8_t *out, uint8_t rows) {
-    uint8_t x;
     uint8_t y;
-    uint16_t row;
-    if (out == 0) return;
-    for (y = 0u; y < rows; y++) {
-        for (x = 0u; x < BW_SCREEN_TILES_W; x++) {
-            if (y < BW_HUD_TILES_H) out[(uint16_t)y * BW_SCREEN_TILES_W + x] = BW_TILE_UI_DARK;
-            else {
-                row = (uint16_t)((bw_game.scroll_y >> 3) + (uint16_t)(y - BW_HUD_TILES_H));
-                out[(uint16_t)y * BW_SCREEN_TILES_W + x] = stage_tile_at(bw_game.stage, x, row);
-            }
-        }
+    uint16_t world_row = bw_game.scroll_y >> 3;
+    uint8_t *dest = out;
+    if (!out) return;
+    memset(dest, BW_TILE_UI_DARK, BW_HUD_TILES_H * BW_SCREEN_TILES_W);
+    dest += BW_HUD_TILES_H * BW_SCREEN_TILES_W;
+    for (y = BW_HUD_TILES_H; y < rows; y++) {
+        bw_build_bg_row(dest, world_row++);
+        dest += BW_SCREEN_TILES_W;
     }
-    if (bw_game.boss_spawned && !bw_game.boss_defeated) {
+    if (bw_game.boss_spawned && !bw_game.boss_defeated &&
+        !(bw_game.stage == BW_BOSS_BLACKWATER_CORE && bw_game.boss_phase == 2u)) {
         out[3u * BW_SCREEN_TILES_W + 8u] = BW_TILE_BOSS_BODY;
         out[3u * BW_SCREEN_TILES_W + 9u] = BW_TILE_BOSS_BODY;
         out[3u * BW_SCREEN_TILES_W + 10u] = BW_TILE_BOSS_BODY;
@@ -2056,7 +2158,7 @@ void bw_format_hud(char *out_20_chars) BW_BANKED {
     else if (bw_game.chain_count >= 6u) mult = 3u;
     else if (bw_game.chain_count >= 3u) mult = 2u;
     if (mult > 1u) {
-        out_20_chars[12] = 'x';
+        out_20_chars[12] = 'X';
         out_20_chars[13] = (char)('0' + mult);
     }
     bw_format_score_6(&out_20_chars[14], bw_game.score);

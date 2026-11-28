@@ -240,10 +240,16 @@ function drawFontLine(canvas, width, fontTiles, text, tileY, scale) {
 }
 
 function drawFrameBackground(canvas, width, frame, bgTiles, fontTiles, scale) {
+  const themed = bgTiles.slice();
+  const start = frame.stage * 3;
+  themed[frame.stage === 0 || frame.stage === 2 ? 1 : 2] = stageTerrain[start];
+  themed[3] = stageTerrain[start + 1];
+  themed[4] = stageTerrain[start + 2];
+  if (frame.activeVent) themed[11] = activeVent;
   for (let tileY = 0; tileY < frameHeight; tileY++) {
     for (let tileX = 0; tileX < frameWidth; tileX++) {
       const tileIndex = frame.map[tileY * frameWidth + tileX];
-      drawTile(canvas, width, bgTiles[tileIndex], tileX * 8 * scale, tileY * 8 * scale, scale);
+      drawTile(canvas, width, themed[tileIndex], tileX * 8 * scale, tileY * 8 * scale, scale);
     }
   }
   if (frame.hud) drawFontLine(canvas, width, fontTiles, frame.hud, 0, scale);
@@ -324,6 +330,8 @@ compileExporter();
 ensureDir(outDir);
 
 const assets = fs.readFileSync(assetsPath, "utf8");
+const [activeVent] = parseTileArray(assets, "active_vent_tile");
+const stageTerrain = parseTileArray(assets, "stage_terrain_tiles");
 const bgTiles = parseTileArray(assets, "bg_tiles");
 const fontTiles = parseTileArray(assets, "font_tiles");
 const spriteTiles = parseTileArray(assets, "sprite_tiles");
@@ -334,7 +342,7 @@ const written = [];
 
 const bgSheet = path.join(outDir, "bg-tiles.png");
 const spriteSheet = path.join(outDir, "sprite-tiles.png");
-renderTileSheet(bgTiles, bgSheet, 14, 5);
+renderTileSheet([...bgTiles, ...stageTerrain, activeVent], bgSheet, 14, 5);
 renderTileSheet(spriteTiles, spriteSheet, 16, 4);
 written.push(bgSheet, spriteSheet);
 

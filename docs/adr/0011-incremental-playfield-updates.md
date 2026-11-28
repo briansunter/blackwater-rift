@@ -23,7 +23,8 @@ The full rebuild is reserved for genuine wholesale invalidation; everything else
 - **Scroll** (`scroll_tile` changed by ±1): rebuild exactly the one map row that scrolled into view (top row when scrolling down, bottom row when scrolling up). Larger jumps rebuild.
 - **Terrain open** (`open_terrain`): the logic layer records the changed `(column, BG map row)` cells in `bw_game.terrain_patch_*` (a fixed 12-slot queue, overflow falls back to a full rebuild). The renderer consumes the queue with `bw_take_terrain_patches` and repaints only those rows. Cells outside the visible window are skipped — they are rebuilt fresh when they scroll in.
 - **Boss appearance** (`boss_state` changed): repaint the two screen-fixed body rows (`scroll_tile + 3`, `scroll_tile + 4`) only.
-- **Pause overlay**: the "P" is drawn at the map row currently at screen row 7 (a fixed map row scrolls off screen), and the one painted tile is restored on resume instead of rebuilding the map.
+- **Pause** uses the pinned HUD detail row. Resuming restores the stage or boss readout.
+- **Rift Heart escape** rebuilds the visible rows once when the corridor closes, then streams one row per scroll step.
 
 `paint_play_row` centralizes a single-row write, including the boss body overlay, so every incremental path produces the same pixels as a full rebuild.
 
@@ -33,7 +34,7 @@ Positive:
 
 - The escape sequence costs one ~13k-cycle row update instead of a ~150k rebuild every 16 frames; p90 frame work during the escape drops from ~54k to ~35k cycles. Opening a destructible is a single-row patch.
 - Pausing no longer triggers two full rebuilds.
-- The pause indicator is actually visible at every scroll position (it previously drew to a fixed map row and was usually off screen).
+- The pause indicator stays visible at every scroll position.
 
 Negative / costs:
 

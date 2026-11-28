@@ -70,7 +70,7 @@ const Gameboy = emulatorModule?.Gameboy ?? emulatorModule;
 /* ------------------------------------------------------------------ */
 
 function symbolAddress(mapSource, symbol) {
-  const match = mapSource.match(new RegExp(`^\\s*([0-9A-F]{8})\\s+${symbol}\\b`, "m"));
+  const match = mapSource.match(new RegExp(`([0-9A-F]{8})\\s+${symbol}\\b`));
   assert.ok(match, `symbol ${symbol} should exist in the linker map`);
   return Number.parseInt(match[1], 16);
 }
@@ -164,6 +164,16 @@ class Harness {
 }
 
 /* ------------------------------------------------------------------ */
+
+test("cartridge startup fits in mapped ROM", () => {
+  // GBDK can successfully link a flat code image past $7fff.
+  // Above that address the CPU fetches VRAM instead of the startup code.
+  const map = fs.readFileSync(MAP_PATH, "utf8");
+  const section = map.match(/^_GSFINAL\s+([0-9A-F]+)\s+([0-9A-F]+)/m);
+  assert.ok(section, "startup section should be present");
+  assert.ok(parseInt(section[1], 16) + parseInt(section[2], 16) <= 0x8000,
+    "flat ROM code and its startup sections must end before VRAM");
+});
 
 test("ROM boots, reaches play, and clears stages without stalls or crashes", { timeout: 600000 }, () => {
   assert.ok(fs.existsSync(ROM_PATH), "debug ROM should be built (make debug-rom)");
@@ -262,6 +272,6 @@ test("ROM boots, reaches play, and clears stages without stalls or crashes", { t
     }
   }
 
-  assert.ok(visitedStages.size >= 2, `expected to visit multiple stages, saw ${[...visitedStages].join(",")}`);
+  assert.deepEqual([...visitedStages], [0, 1, 2, 3, 4, 5], "mission should visit all six stages in order");
   assert.ok(finished, `run should reach the ending; last scene ${SCENES[harness.scene()]}`);
 });
